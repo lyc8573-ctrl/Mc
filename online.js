@@ -6,23 +6,34 @@ const DEV = localStorage.getItem('mc_dev') || (() => { const d = Array.from(cryp
 let rev = 0, xferBusy = false;
 (() => { const st = document.createElement('style'); st.id = 'mc-fab-style'; st.textContent = 'body:has(.kp-fs[style*="display: block"]) .mc-fab, body:has(.overlay[style*="display: block"]) .mc-fab, body:has(.overlay[style*="display: flex"]) .mc-fab { display: none !important; }'; document.head.appendChild(st); })();
 const K = 'mc_account';
-const readCookie = () => { try { const m = /(?:^|;\s*)mc_acc=([^;]+)/.exec(document.cookie); return m ? JSON.parse(decodeURIComponent(m[1])) : null; } catch { return null; } };
+const CK = 'mc_acc' + (window.MC_WORLD ? '_' + window.MC_WORLD : '');
+const readCookie = () => { try { const m = new RegExp('(?:^|;\\s*)' + CK + '=([^;]+)').exec(document.cookie); return m ? JSON.parse(decodeURIComponent(m[1])) : null; } catch { return null; } };
 const loadAcc = () => { try { const a = JSON.parse(localStorage.getItem(K) || 'null'); if (a && a.name && a.key) return a; } catch {} return readCookie(); };
-const storeAcc = a => { try { localStorage.setItem(K, JSON.stringify(a)); localStorage.setItem('mc_lastname', a.name); } catch {} document.cookie = 'mc_acc=' + encodeURIComponent(JSON.stringify(a)) + ';max-age=31536000;path=/;SameSite=Lax'; try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {} };
+const storeAcc = a => { try { localStorage.setItem(K, JSON.stringify(a)); localStorage.setItem('mc_lastname', a.name); } catch {} document.cookie = CK + '=' + encodeURIComponent(JSON.stringify(a)) + ';max-age=31536000;path=/;SameSite=Lax'; try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {} };
 const wipeLocal = () => { // 帳號被刪：先封住遊戲的自動存檔（否則它會馬上把舊進度寫回去），再清除並重新整理
   try { const orig = Storage.prototype.setItem; Storage.prototype.setItem = function (k) { if (/^minimalCapital|^tutorialCompleted/.test(String(k))) return; return orig.apply(this, arguments); }; } catch {}
-  try { Object.keys(localStorage).filter(k => k.startsWith('minimalCapital') || k === 'tutorialCompleted' || k === 'mc_lastname').forEach(k => localStorage.removeItem(k)); } catch {}
-  document.cookie = 'mc_acc=;max-age=0;path=/'; if (!wipeLocal.t) wipeLocal.t = setTimeout(() => location.reload(), 2500);
+  try { const P = window.MC_WORLD ? 'w_' + window.MC_WORLD + '_' : ''; Object.keys(localStorage).filter(k => k.startsWith(P)).map(k => k.slice(P.length)).filter(k => k.startsWith('minimalCapital') || k === 'tutorialCompleted' || k === 'mc_lastname').forEach(k => localStorage.removeItem(k)); } catch {}
+  document.cookie = CK + '=;max-age=0;path=/'; if (!wipeLocal.t) wipeLocal.t = setTimeout(() => location.reload(), 2500);
 };
-const clearAcc = () => { try { localStorage.removeItem(K); } catch {} document.cookie = 'mc_acc=;max-age=0;path=/'; };
+const clearAcc = () => { try { localStorage.removeItem(K); } catch {} document.cookie = CK + '=;max-age=0;path=/'; };
 let acc = loadAcc(), evs = [], off = 0, es, applied = new Set(), dead = false;
-const api = (p, o = {}) => fetch(p, { method: o.body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'x-token': acc ? acc.key : '' }, body: o.body && JSON.stringify(o.body) }).catch(() => { const er = new Error('無法連線到伺服器'); er.status = 0; er.data = {}; throw er; }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const er = new Error(j.error || r.status); er.data = j; er.status = r.status; if (r.status === 410 && j.deleted && acc) { acc = null; clearAcc(); wipeLocal(); dead = true; try { if (es) es.close(); } catch {} blocked('你的帳號已被管理員刪除，本機存檔已清除，頁面即將重新整理'); } throw er; } return j; });
+const api = (p, o = {}) => fetch(p, { method: o.body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'x-token': acc ? acc.key : '', 'x-world': window.MC_WORLD || '' }, body: o.body && JSON.stringify(o.body) }).catch(() => { const er = new Error('無法連線到伺服器'); er.status = 0; er.data = {}; throw er; }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const er = new Error(j.error || r.status); er.data = j; er.status = r.status; if (r.status === 410 && j.deleted && acc) { acc = null; clearAcc(); wipeLocal(); dead = true; try { if (es) es.close(); } catch {} blocked('你的帳號已被管理員刪除，本機存檔已清除，頁面即將重新整理'); } throw er; } return j; });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const waitMsg = t => { let b = document.getElementById('boot'); if (!b) { b = $('div', 'position:fixed;inset:0;z-index:100000;background:#fff;display:flex;align-items:center;justify-content:center;font-family:sans-serif;font-size:1.1rem;color:#555;text-align:center;padding:20px'); b.id = 'boot'; document.body.appendChild(b); } b.textContent = t; };
 const full = () => $('div', 'position:fixed;inset:0;z-index:99999;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center');
 const toast = (t, bg = '#28a745') => { const e = $('div', `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99998;background:${bg};color:#fff;padding:10px 16px;border-radius:10px;max-width:90vw;box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:.95rem`, t); document.body.appendChild(e); setTimeout(() => e.remove(), 4500); };
 const refresh = () => { try { state.equippedBuffs = state.equippedBuffs.map(b => buffs[b.id] || b); recalcMultiplier(); renderBuffSlots(); renderCurrentCard(); renderCompanies(); renderStocks(); renderFriendList(); updateUI(); } catch (e) { console.error(e); } };
 
+// ================= 私服（獨立世界）=================
+async function pickWorld() {
+  const cur = window.MC_WORLD || '';
+  const code = prompt(cur ? `目前在私服 ${cur}。輸入新的私服代碼，或留空回到公服：` : '輸入管理員給你的私服代碼：', '');
+  if (code === null) return; const c = code.trim().toUpperCase();
+  if (c) { try { const r = await fetch('/api/world/check?code=' + encodeURIComponent(c)).then(x => x.json()); if (!r.ok) return alert(r.error || '找不到這個私服代碼'); } catch (e) { return alert('無法連線到伺服器'); } }
+  try { if (acc) await save(); } catch (e) {}
+  if (c) localStorage.setItem('mc_world', c); else localStorage.removeItem('mc_world');
+  location.reload();
+}
 function loginScreen(msg = '', mode) {
   const o = full(), last = localStorage.getItem('mc_lastname') || ''; mode = mode || 'login';
   const inp = 'padding:10px;font-size:1rem;width:260px;border:1px solid #ccc;border-radius:8px';
@@ -32,6 +43,7 @@ function loginScreen(msg = '', mode) {
   ${mode === 'register' ? `<input id="lp2" type="password" placeholder="再輸入一次密碼" maxlength="64" style="${inp}">` : ''}
   <button class="btn" id="go" style="padding:10px 30px;font-size:1rem">${mode === 'register' ? '註冊並進入遊戲' : '登入'}</button>
   <a href="#" id="sw" style="font-size:.9rem">${mode === 'register' ? '已有帳號？登入' : '第一次玩？註冊新帳號'}</a>
+  <a href="#" id="wd" style="font-size:.85rem">🌐 ${window.MC_WORLD ? '目前：私服 ' + window.MC_WORLD + '（點此切換）' : '輸入私服代碼'}</a>
   <div style="font-size:.75rem;color:#999;max-width:280px">請記住你的密碼。忘記密碼可請管理員重設。</div>`;
   const val = id => (o.querySelector(id) || {}).value || '';
   o.querySelector('#sw').onclick = ev => { ev.preventDefault(); const n = val('#ln'); o.remove(); loginScreen('', mode === 'register' ? 'login' : 'register'); document.getElementById('ln').value = n; };
@@ -43,6 +55,7 @@ function loginScreen(msg = '', mode) {
     try { const r = await api('/api/login', { body: { name, pw, register: mode === 'register', dev: DEV } }); acc = { name: r.name, key: r.key }; storeAcc(acc); o.remove(); needPw = !!r.needPw; start(); }
     catch (e) { unboot(); again(e.status === 0 || e.status >= 500 ? '伺服器暫時連不上，請稍後再試' : e.message); }
   };
+  o.querySelector('#wd').onclick = ev => { ev.preventDefault(); pickWorld(); };
   o.querySelector('#go').onclick = go; o.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   document.body.appendChild(o); unboot();
 }
@@ -95,7 +108,7 @@ setInterval(() => { const t = Date.now() + off, act = calcEvents(); const mk = w
   bar.innerHTML = act.map(e => { const s = Math.max(0, Math.floor((e.end - t) / 1000)); return `🎉 ${e.name}${['click', 'income', 'all'].includes(e.type) ? ' x' + e.factor : ''} (${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')})`; }).join('　'); if (chg) { try { updateUI(); } catch {} } }, 1000);
 
 // ================= 會員方案（專屬 Buff）=================
-const CNU = ['', '萬', '億', '兆', '京', '垓', '秭', '穰', '溝', '澗', '正', '載', '極'];
+const CNU = ['', '萬', '億', '兆', '京', '垓', '秭', '穰', '溝', '澗', '正', '載', '極', '恆河沙', '阿僧祇', '那由他', '不可思議', '無量大數'];
 const cn = n => { n = Number(n) || 0; let u = 0; while (n >= 1e4 && u < CNU.length - 1) { n /= 1e4; u++; } return (Math.round(n * 100) / 100) + CNU[u]; };
 let SUB = { tier: 0, name: '', mult: 1, exp: 0, auto: false, plans: [] }, subOff = 0, subBox = null;
 const subLeft = () => (SUB.tier && SUB.exp + 45000 - (Date.now() + subOff) > 0) ? Math.max(0, SUB.exp - (Date.now() + subOff)) : 0; // 45 秒寬限，讓伺服器有時間自動續訂
@@ -134,8 +147,8 @@ async function buySub(tier) {
 setInterval(() => { if (SUB.tier && window.MC_MEMBER_MULT > 1 && !subLeft()) applySub(); else drawBadge(); }, 30000);
 
 function connect() {
-  es = new EventSource('/api/stream?key=' + encodeURIComponent(acc.key));
-  es.addEventListener('hello', e => { const d = JSON.parse(e.data); off = d.now - Date.now(); evs = d.events; if (d.pts) window.MC_PTS = d.pts; if (d.debt !== undefined) window.MC_DEBT = d.debt; if (d.btn) { window.MC_BTN = d.btn; try { mcApplyBtn(); } catch (err) {} } });
+  es = new EventSource('/api/stream?key=' + encodeURIComponent(acc.key) + (window.MC_WORLD ? '&world=' + encodeURIComponent(window.MC_WORLD) : ''));
+  es.addEventListener('hello', e => { const d = JSON.parse(e.data); off = d.now - Date.now(); evs = d.events; if (d.pts) window.MC_PTS = d.pts; if (d.debt !== undefined) window.MC_DEBT = d.debt; if (d.btn) { window.MC_BTN = d.btn; try { mcApplyBtn(); } catch (err) {} } if (d.world) { window.MC_WORLD_NAME = d.world; document.title = '極簡資本｜' + d.world; } });
   es.addEventListener('btn', e => { try { window.MC_BTN = JSON.parse(e.data); mcApplyBtn(); } catch (err) {} });
   es.addEventListener('debt', e => { window.MC_DEBT = JSON.parse(e.data).ratio; });
   es.addEventListener('pts', e => { window.MC_PTS = JSON.parse(e.data); });
@@ -252,9 +265,11 @@ function menu() {
     o.innerHTML = `<h3>👤 ${acc.name}</h3><div style="font-size:.8rem;color:#666">登入金鑰（換裝置用，請勿外流）<br><b style="user-select:all">${acc.key}</b></div>
     <input id="cd" placeholder="輸入兌換碼" style="padding:10px;width:240px;border:1px solid #ccc;border-radius:8px"><button class="btn gold" id="rd">兌換</button>
     <button class="btn gold" id="mb">💎 會員方案</button>
+    <button class="btn secondary" id="wsw">🌐 ${window.MC_WORLD ? '私服：' + (window.MC_WORLD_NAME || window.MC_WORLD) : '公服'}（切換）</button>
     <button class="btn secondary" id="cp">${needPw ? '設定密碼' : '修改密碼'}</button><button class="btn danger" id="lo">登出</button><button class="btn secondary" id="cl">關閉</button>`;
     o.querySelector('#cl').onclick = () => o.remove();
     o.querySelector('#mb').onclick = () => { o.remove(); openMember(); };
+    o.querySelector('#wsw').onclick = () => { o.remove(); pickWorld(); };
     o.querySelector('#cp').onclick = () => { o.remove(); pwModal(); };
     o.querySelector('#rd').onclick = () => api('/api/redeem', { body: { code: o.querySelector('#cd').value } }).then(() => { toast('兌換成功'); o.remove(); }).catch(e => toast(e.message, '#dc3545'));
     o.querySelector('#lo').onclick = () => { save().finally(() => { clearAcc(); localStorage.removeItem('minimalCapitalSave'); location.reload(); }); };

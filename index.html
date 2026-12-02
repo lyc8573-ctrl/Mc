@@ -13,6 +13,15 @@
 <meta name="apple-mobile-web-app-title" content="極簡資本">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <!-- 載入 QR Code 生成庫 (QRCode.js)、條碼掃描庫 (zxing) 與 PeerJS 輕量庫 -->
+<script>
+// 私服隔離：玩家進入私服時，所有本機存檔都改存在「私服專屬」的名稱底下，不會和公服（或別的私服）的進度混在一起。
+(function () { try {
+  var w = (localStorage.getItem('mc_world') || '').toUpperCase(); window.MC_WORLD = w; if (!w) return;
+  var P = 'w_' + w + '_', EX = { mc_dev: 1, mc_world: 1 }, S = Storage.prototype, g = S.getItem, s = S.setItem, r = S.removeItem;
+  var m = function (k) { k = String(k); return EX[k] ? k : P + k; };
+  S.getItem = function (k) { return g.call(this, m(k)); }; S.setItem = function (k, v) { return s.call(this, m(k), v); }; S.removeItem = function (k) { return r.call(this, m(k)); };
+} catch (e) {} })();
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://unpkg.com/@zxing/library@latest"></script>
 <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
@@ -912,10 +921,7 @@
     const formatCompactBalance = (num) => {
         num = Number(num) || 0;
         const abs = Math.abs(num);
-        const compact = (value, unit) => value.toFixed(2).replace(/\.?0+$/, '') + unit;
-        if (abs >= 1e12) return compact(num / 1e12, '兆');
-        if (abs >= 1e8) return compact(num / 1e8, '億');
-        if (abs >= 1e4) return compact(num / 1e4, '萬');
+        if (abs >= 1e4) return (num < 0 ? '-' : '') + fmtCN(abs); // 萬、億、兆、京、垓、秭…一路到無量大數
         return formatMoney(num);
     };
 
@@ -1245,12 +1251,13 @@
     const skinVars = (c, ic) => `--ic:${ic || '#fff'};--c1:${mixC(c, 45, 'white')};--c2:${c};--c3:${mixC(c, 55, 'black')};--r1:${mixC(c, 35, 'white')};--r2:${mixC(c, 65, 'black')};--glow:${mixC(c, 70, 'transparent')};`;
     const BUTTONS = [{ name: '基礎', sym: ICON_DOLLAR, price: 0, vars: skinVars('#28a745'), cls: '' }].concat(BTN_NAMES.map((n, i) => ({ name: n, sym: BTN_SYMS[i], price: Number('1e' + (3 + 2 * i)), vars: skinVars(BTN_COLORS[i], IC_DARK[i]), cls: fxOf(i) })));
     const skinHTML = (i, size, locked) => { const b = BUTTONS[i]; return `<div class="skin ${locked ? 'skin-locked ' : ''}${b.cls}" style="${b.vars}width:${size}px;height:${size}px;font-size:${Math.round(size * 0.46)}px;display:flex;align-items:center;justify-content:center;flex-shrink:0;"><span class="sym">${locked ? ICON_LOCK : b.sym}</span></div>`; };
-    const CN_UNITS = ['', '萬', '億', '兆', '京', '垓', '秭', '穰', '溝', '澗', '正', '載', '極'];
+    const CN_UNITS = ['', '萬', '億', '兆', '京', '垓', '秭', '穰', '溝', '澗', '正', '載', '極', '恆河沙', '阿僧祇', '那由他', '不可思議', '無量大數']; // 每 1e4 進一位：萬 億 兆 京 垓 秭 穰 溝 澗 正 載 極 恆河沙 阿僧祇 那由他 不可思議 無量大數
     const fmtCN = (n) => {
         n = Number(n) || 0; if (n < 1e4) return String(Math.floor(n));
-        if (n >= 1e52) return n.toExponential(2).replace('e+', '×10^');
+        if (n >= 1e72) return n.toExponential(2).replace('e+', '×10^');
         let u = 0, v = n; while (v >= 1e4 && u < CN_UNITS.length - 1) { v /= 1e4; u++; }
-        return (Math.round(v * 100) / 100).toString() + CN_UNITS[u];
+        let r = Math.round(v * 100) / 100; if (r >= 1e4 && u < CN_UNITS.length - 1) { r = Math.round(r / 1e4 * 100) / 100; u++; }
+        return r.toString() + CN_UNITS[u];
     };
     window.applyClickerStyle = () => {
         const el = document.getElementById('main-clicker'); if (!el) return;
@@ -1285,7 +1292,7 @@
     }
 
     const balanceDisplay = document.getElementById('display-balance');
-    balanceDisplay.title = '點擊切換完整金額／中文簡寫（萬、億、兆）';
+    balanceDisplay.title = '點擊切換完整金額／中文簡寫（萬、億、兆、京、垓…）';
     balanceDisplay.style.cursor = 'pointer';
     balanceDisplay.addEventListener('click', () => {
         showExactBalance = !showExactBalance;
