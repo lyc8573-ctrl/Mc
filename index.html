@@ -3063,8 +3063,7 @@
 
     window.rebirth = () => {
         initAudio();
-        const CORE_UNIT = 1e24; // 一萬垓換 1 顆資本核心（要與 server.js 的 CORE_UNIT 一致）
-        let coresGained = Math.floor(state.balance / CORE_UNIT);
+        let coresGained = Math.floor(state.balance / 1e16);
         if(coresGained >= 1) { 
             soundRebirth(); state.rebirths++; state.capitalCores += coresGained;
             state.balance = 0; state.currentCardLevel = 0; state.maxCardOwnedLevel = 0; state.btnOwned = 0; state.btnSel = 0; applyClickerStyle();
@@ -3073,7 +3072,7 @@
             stocks.forEach(s => s.owned = 0);
             renderCurrentCard(); renderCompanies(); renderStocks(); renderBuffSlots(); renderFriendList(); updateUI(); saveGame();
             alert(`重生成功！獲得 ${coresGained} 顆資本核心。請前往【重生商店】購買永久天賦！`);
-        } else { soundError(); alert("餘額不足一萬垓！"); }
+        } else { soundError(); alert("餘額不足一萬兆！"); }
     };
 
     window.openShop = () => { initAudio(); document.getElementById('rebirth-shop-overlay').style.display = 'block'; renderShop(); };
