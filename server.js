@@ -125,6 +125,67 @@ setInterval(() => {
   }
 }, 30000);
 
+// ---------- 通行證（一季一個月、50 級；付費排用資本核心解鎖，後段退還部分核心）----------
+const PASS_TITLE_STYLES = ['plain', 'gold', 'rainbow'];
+function passDefault() {
+  const free = {}, paid = {};
+  for (let l = 5; l <= 45; l += 10) free[l] = { type: 'buff', rarity: 1, count: 1 };
+  free[10] = { type: 'title', id: 'pioneer' }; free[20] = { type: 'cores', value: 1 }; free[30] = { type: 'title', id: 'tycoon' }; free[40] = { type: 'cores', value: 1 }; free[50] = { type: 'title', id: 'loop' };
+  for (let l = 1; l <= 50; l++) paid[l] = { type: 'buff', rarity: Math.min(5, Math.floor((l - 1) / 10)), count: 1 };
+  paid[30] = { type: 'cores', value: 5 }; paid[40] = { type: 'cores', value: 5 }; paid[50] = { type: 'cores', value: 10, title: 'rainbow' };
+  return { price: 50, tierXp: 100, xpRebirth: 100, xpCompany: 1, tiers: 50, days: 30, free, paid,
+    titles: [{ id: 'pioneer', name: '拓荒者', style: 'plain' }, { id: 'tycoon', name: '資本大亨', style: 'gold' }, { id: 'loop', name: '無限輪迴', style: 'gold' }, { id: 'rainbow', name: '彩虹資本家', style: 'rainbow' }] };
+}
+const passCfg = () => Object.assign(passDefault(), db.settings.pass || {});
+db.pass = db.pass || { n: 1, start: now(), end: now() + 30 * 86400e3 };
+const passOf = p => { if (!p.pass || p.pass.n !== db.pass.n) p.pass = { n: db.pass.n, xp: 0, paid: false, free: [], pd: [] }; return p.pass; };
+const passLvl = p => { const c = passCfg(); return Math.min(c.tiers, Math.floor(passOf(p).xp / c.tierXp)); };
+const passTitleName = (id, n) => { const t = passCfg().titles.find(x => x.id === id); return t ? { name: `S${n}·${t.name}`, style: t.style } : null; };
+const passTitleOf = p => p.title ? passTitleName(p.title.id, p.title.n) : null;
+function passRow(r) {
+  if (!r) return null; const a = [];
+  if (r.type === 'buff') a.push(r.id !== undefined && r.id !== '' ? `Buff #${r.id} ×${r.count || 1}` : `Buff ×${r.count || 1} ${'★'.repeat(Math.min(6, (parseInt(r.rarity) || 0) + 1))}`);
+  else if (r.type === 'cores') a.push(`資本核心 ×${r.value}`); else if (r.type === 'money') a.push(`金錢 ${r.value}`);
+  const tid = r.type === 'title' ? r.id : r.title; return { d: a.join('＋'), t: tid ? passTitleName(tid, db.pass.n) : null };
+}
+function passPub(p) {
+  const c = passCfg(), P = passOf(p), st = (p.save && p.save.state) || {}, rows = [];
+  for (let l = 1; l <= c.tiers; l++) rows.push({ l, f: passRow(c.free[l]), p: passRow(c.paid[l]) });
+  return { now: now(), n: db.pass.n, end: db.pass.end, price: c.price, tierXp: c.tierXp, tiers: c.tiers, xp: P.xp, lvl: passLvl(p), paid: P.paid, cf: P.free, cp: P.pd, cores: st.capitalCores | 0, rows,
+    titles: (p.titles || []).map(t => Object.assign({ id: t.id, n: t.n }, passTitleName(t.id, t.n))).filter(t => t.name), title: p.title ? { id: p.title.id, n: p.title.n } : null };
+}
+function passGrant(p, r, lvl) {
+  if (r.type !== 'title') queue(p, mkCmd(Object.assign({}, r, { msg: `🎟️ 通行證 S${db.pass.n} 第 ${lvl} 級` })));
+  const tid = r.type === 'title' ? r.id : r.title;
+  if (tid) { p.titles = p.titles || []; if (!p.titles.some(t => t.id === tid && t.n === db.pass.n)) p.titles.push({ id: tid, n: db.pass.n }); }
+}
+function passXp(pl, old, s) { // 經驗來自玩的行為：重生、購買公司等級（每次存檔設上限，避免灌水）
+  if (!old || !old.state || !s || !s.state) return; const c = passCfg(), P = passOf(pl), lv = a => (a || []).reduce((t, x) => t + ((x && x.level) || 0), 0);
+  const dReb = Math.min(3, Math.max(0, (s.state.rebirths | 0) - (old.state.rebirths | 0))), dComp = Math.min(200, Math.max(0, lv(s.companies) - lv(old.companies)));
+  P.xp = Math.min(c.tiers * c.tierXp, P.xp + dReb * c.xpRebirth + dComp * c.xpCompany);
+}
+function passNew(why) { db.pass = { n: db.pass.n + 1, start: now(), end: now() + passCfg().days * 86400e3 }; log(`通行證開始新一季 S${db.pass.n}（${why}）`); broadcast('announce', { text: `🎟️ 通行證 S${db.pass.n} 開始了！`, style: 'event' }); touch(); }
+setInterval(() => { if (now() >= db.pass.end) passNew('到期自動'); }, 60000);
+function passCheck(x) { // 後台儲存前驗證設定
+  const c = Object.assign(passDefault(), x || {}), num = (v, lo, hi, nm) => { v = Number(v); if (!(v >= lo && v <= hi)) throw `${nm}需介於 ${lo}~${hi}`; return v; };
+  const o = { price: Math.floor(num(c.price, 0, 1e6, '解鎖價格')), tierXp: num(c.tierXp, 1, 1e9, '每級經驗'), xpRebirth: num(c.xpRebirth, 0, 1e6, '重生經驗'), xpCompany: num(c.xpCompany, 0, 1e6, '公司等級經驗'), tiers: Math.floor(num(c.tiers, 1, 100, '等級數')), days: num(c.days, 1, 365, '賽季天數') };
+  if (!Array.isArray(c.titles) || c.titles.length > 100) throw '稱號清單格式錯誤';
+  o.titles = c.titles.map(t => { if (!t || !/^[\w-]{1,20}$/.test(String(t.id)) || !String(t.name || '').trim() || !PASS_TITLE_STYLES.includes(t.style)) throw '稱號需有 id（英數）、名稱、樣式（plain/gold/rainbow）'; return { id: String(t.id), name: String(t.name).slice(0, 12), style: t.style }; });
+  let refund = 0;
+  for (const k of ['free', 'paid']) {
+    if (!c[k] || typeof c[k] !== 'object') throw `${k} 獎勵格式錯誤`; o[k] = {};
+    for (const [ls, r] of Object.entries(c[k])) {
+      const l = parseInt(ls); if (!(l >= 1 && l <= o.tiers) || !r) throw `${k} 第 ${ls} 級不在 1~${o.tiers}`;
+      if (r.title && !o.titles.some(t => t.id === r.title)) throw `${k} 第 ${l} 級的稱號 ${r.title} 不存在`;
+      if (r.type === 'title') { if (!o.titles.some(t => t.id === r.id)) throw `${k} 第 ${l} 級的稱號 ${r.id} 不存在`; }
+      else { if (!['buff', 'cores', 'money'].includes(r.type)) throw '通行證獎勵只支援 buff、cores、money、title'; mkCmd(Object.assign({}, r, { msg: 'x' })); if (r.type !== 'buff' && !(Number(r.value) > 0)) throw `${k} 第 ${l} 級數量需大於 0`; }
+      o[k][l] = r; if (k === 'paid' && r.type === 'cores') refund += Number(r.value);
+    }
+  }
+  if (o.price > 0 && refund >= o.price) throw `付費排退還的核心共 ${refund} 顆，必須小於解鎖價格 ${o.price}`;
+  return o;
+}
+
 // ---------- 賺錢按鈕（主畫面綠色按鈕）後台設定：全服設定 + 單一玩家覆蓋 ----------
 const btnBool = v => v === true || v === 'true' || v === 1 || v === '1';
 const btnMul = v => { const m = Number(v); if (!(m > 0 && m <= 1e6)) throw '收益倍率需大於 0、不超過 1000000'; return m; };
@@ -133,6 +194,7 @@ const pushBtn = p => sendTo(p.id, 'btn', btnEff(p));
 // ---------- 活動引擎 ----------
 const PRIZE_TYPES = ['droprain', 'lottery', 'login', 'packet', 'contest'];
 const MONEYISH = ['money', 'cores'];
+const CORE_UNIT = 1e24; // 重生：每 CORE_UNIT（一萬垓）金錢換 1 顆資本核心（index.html 的 CORE_UNIT 要一致）
 function prizeCmd(e, scale = 1, msg) {
   const pz = Object.assign({}, e.prize, { msg: msg || (e.prize && e.prize.msg) || e.name });
   if (scale !== 1) { if (MONEYISH.includes(pz.type)) pz.value = Math.ceil(Number(pz.value) * scale); if (pz.type === 'buff') pz.count = Math.max(1, Math.ceil((parseInt(pz.count) || 1) * scale)); }
@@ -370,14 +432,14 @@ function vet(p, s) {
   const ptsGain = (Number(st.kpPts) || 0) - (Number(old.kpPts) || 0); if (ptsGain > cash * (ptsPub().rate + MAX_CARD_LV * ptsPub().step) + 10) r.push(`點數暴增（+${Math.floor(ptsGain)}）`);
   const cnt = x => Object.values(x.inventory || {}).reduce((a, b) => a + b, 0) + (x.equippedBuffs || []).length;
   if (cnt(st) - cnt(old) > Math.floor(cash / 1e19) + g.buffs) r.push(`Buff 數量暴增（+${cnt(st) - cnt(old)}）`);
-  if (st.capitalCores - (old.capitalCores || 0) > Math.floor((oldB + earn + g.money) / 1e16) + g.cores) r.push(`資本核心暴增（+${st.capitalCores - (old.capitalCores || 0)}）`);
+  if (st.capitalCores - (old.capitalCores || 0) > Math.floor((oldB + earn + g.money) / CORE_UNIT) + g.cores) r.push(`資本核心暴增（+${st.capitalCores - (old.capitalCores || 0)}）`);
   if (st.rebirths - (old.rebirths || 0) > 2 + g.rebirth) r.push(`重生次數暴增（+${st.rebirths - (old.rebirths || 0)}）`);
   // 卡片升星／覺醒／圖鑑旗標／累計點擊
   const cL = i => i >= 35 ? [33, 36, 40][i - 35] : i, cPrice = i => cL(i) === 0 ? 1000 : 100 * Math.pow(10, cL(i) - 1);
   let starSum = 0, awakeCost = 0;
   for (let i = 0; i < 38; i++) { const o = (old.cardStars || [])[i] | 0, n = st.cardStars[i]; for (let q = o; q < n; q++) starSum += cPrice(i) * Math.pow(2.5, q + 1); if (st.cardAwake[i] && !((old.cardAwake || [])[i])) awakeCost += 5 + cL(i); }
   if (starSum > cash) r.push('卡片星級暴增（現金不足）');
-  const coreGain = Math.floor((oldB + earn + g.money) / 1e16) + g.cores;
+  const coreGain = Math.floor((oldB + earn + g.money) / CORE_UNIT) + g.cores;
   if (awakeCost > 0 && st.capitalCores > (old.capitalCores || 0) + coreGain - awakeCost) r.push('卡片覺醒未扣除資本核心');
   for (let i = 0; i < 38; i++) if (st.codex[i] && !((old.codex || [])[i])) { const ok = i < 35 ? i <= st.maxCardOwnedLevel : [st.rebirths >= 3, st.stats.clicks >= 1e5, st.codex.slice(0, 35).every(Boolean)][i - 35]; if (!ok) r.push(`圖鑑旗標不合法（#${i}）`); }
   if (st.stats.clicks - ((old.stats || {}).clicks || 0) > cps * dt * 3 + 1000) r.push('累計點擊數暴增');
@@ -594,10 +656,34 @@ async function api(req, res, url) {
       pl.lastSeen = now(); touch();
       if (reject) return json(res, 422, { error: '偵測到異常數據，已還原為伺服器進度' });
       if (pl.save && (!pl.snaps || !pl.snaps.length || now() - pl.snaps[0].t > 30 * 60000)) { pl.snaps = pl.snaps || []; pl.snaps.unshift({ t: now(), save: pl.save }); pl.snaps.length = Math.min(pl.snaps.length, 8); }
-      pl.save = s; pl.lastSaveAt = now(); const SS = seasonOn(); if (SS && SS.metric === 'gain') SS.peak[pl.id] = Math.max(SS.peak[pl.id] || 0, (s.state.balance || 0) + (s.state.bankDeposit || 0));
+      passXp(pl, pl.save, s); pl.save = s; pl.lastSaveAt = now(); const SS = seasonOn(); if (SS && SS.metric === 'gain') SS.peak[pl.id] = Math.max(SS.peak[pl.id] || 0, (s.state.balance || 0) + (s.state.bankDeposit || 0));
       return json(res, 200, { ok: true, rev: pl.rev || 0 });
     }
     if (p === '/api/catalog' && m === 'GET') return json(res, 200, pubCat());
+    if (p === '/api/pass' && m === 'GET') return json(res, 200, passPub(pl));
+    if (p === '/api/pass' && m === 'POST') {
+      const b = await body(req), c = passCfg(), P = passOf(pl);
+      if (b.action === 'buy') {
+        if (P.paid) return json(res, 400, { error: '你已解鎖本季付費排' });
+        const st = pl.save && pl.save.state; if (!st || (st.capitalCores | 0) < c.price) return json(res, 400, { error: `資本核心不足（需要 ${c.price} 顆）` });
+        queue(pl, mkCmd({ type: 'cores', value: -c.price, msg: `🎟️ 解鎖通行證 S${db.pass.n}` })); st.capitalCores -= c.price; P.paid = true;
+        log(`通行證解鎖 ${pl.name}：S${db.pass.n}，${c.price} 核心`); touch(); return json(res, 200, passPub(pl));
+      }
+      if (b.action === 'claim') {
+        const lvl = parseInt(b.lvl), pd = b.track === 'paid', r = (pd ? c.paid : c.free)[lvl], got = pd ? P.pd : P.free;
+        if (!r || !(lvl >= 1 && lvl <= c.tiers)) return json(res, 400, { error: '沒有這個獎勵' });
+        if (lvl > passLvl(pl)) return json(res, 400, { error: '還沒達到這個等級' });
+        if (pd && !P.paid) return json(res, 400, { error: '請先解鎖付費排' });
+        if (got.includes(lvl)) return json(res, 400, { error: '已經領過了' });
+        got.push(lvl); passGrant(pl, r, lvl); touch(); return json(res, 200, passPub(pl));
+      }
+      if (b.action === 'title') {
+        if (b.id === null || b.id === undefined || b.id === '') { delete pl.title; touch(); return json(res, 200, passPub(pl)); }
+        const n = parseInt(b.n); if (!(pl.titles || []).some(t => t.id === b.id && t.n === n)) return json(res, 400, { error: '你還沒有這個稱號' });
+        pl.title = { id: String(b.id), n }; touch(); return json(res, 200, passPub(pl));
+      }
+      return json(res, 400, { error: '未知操作' });
+    }
     if (p === '/api/sub' && m === 'GET') return json(res, 200, subPub(pl));
     if (p === '/api/sub' && m === 'POST') {
       const b = await body(req), cur = subTier(pl);
@@ -627,7 +713,7 @@ async function api(req, res, url) {
       const S = seasonOn(), metric = board === 'season' ? (S ? S.metric : 'wealth') : board, r = rankingCached(board), me = r.findIndex(x => x.p === pl), sc = x => (metric === 'rebirths' || metric === 'card') ? Math.floor(x) : Math.floor(x);
       const last = db.seasonHistory.find(h => h.settled);
       return json(res, 200, { board, metric, season: seasonPub(), total: r.length, hidden: !!pl.hideLb, last: last ? { name: last.name, top: last.top.slice(0, 3) } : null,
-        top: r.slice(0, 50).map((x, i) => ({ rank: i + 1, name: x.p.name, crown: crownOf(x.p), score: sc(x.s), online: online(x.p.id), me: x.p === pl })), me: me >= 0 ? { rank: me + 1, score: sc(r[me].s) } : null });
+        top: r.slice(0, 50).map((x, i) => ({ rank: i + 1, name: x.p.name, crown: crownOf(x.p), title: passTitleOf(x.p), score: sc(x.s), online: online(x.p.id), me: x.p === pl })), me: me >= 0 ? { rank: me + 1, score: sc(r[me].s) } : null });
     }
     if (p === '/api/setpw' && m === 'POST') {
       const b = await body(req), np = String(b.pw || '');
@@ -831,6 +917,13 @@ async function api(req, res, url) {
       }
       if (p === '/admin/api/pushnow' && m === 'POST') { if (!GH_ON) throw '尚未設定 GH_TOKEN / GH_REPO'; await ghPush(true); if (ghState.err) throw '備份失敗：' + ghState.err; return json(res, 200, { ok: true, last: ghState.last }); }
       if (p === '/admin/api/xfers') return json(res, 200, db.xfers);
+      if (p === '/admin/api/pass' && m === 'GET') { const P = db.pass, ps = Object.values(db.players).filter(x => x.pass && x.pass.n === P.n); return json(res, 200, { n: P.n, start: P.start, end: P.end, cfg: passCfg(), paid: ps.filter(x => x.pass.paid).length, active: ps.filter(x => x.pass.xp > 0).length }); }
+      if (p === '/admin/api/pass' && m === 'POST') {
+        if (b.action === 'save') { db.settings.pass = passCheck(b.cfg); log('修改通行證設定'); touch(); }
+        else if (b.action === 'new') passNew('管理員手動');
+        else throw '未知操作';
+        return json(res, 200, { ok: true });
+      }
       if (p === '/admin/api/season' && m === 'GET') { const S = seasonOn(); return json(res, 200, { season: S && Object.assign(seasonPub(), { auto: S.auto, days: S.days }), board: S ? ranking('season').slice(0, 20).map(x => ({ name: x.p.name, score: Math.floor(x.s) })) : [], history: db.seasonHistory }); }
       if (p === '/admin/api/season' && m === 'POST') { if (b.action === 'start') startSeason(b); else if (b.action === 'end') endSeason(true); else if (b.action === 'cancel') endSeason(false); else throw '未知操作'; return json(res, 200, { ok: true }); }
       if (p === '/admin/api/cleanup' && m === 'POST') { const n = cleanOrphans(!!b.bans); log('清理殘留資料：' + (Object.entries(n).filter(([, v]) => v).map(([k, v]) => k + ' ' + v).join('、') || '無')); return json(res, 200, n); }

@@ -250,13 +250,49 @@ function openLb() {
     if (d.last && d.board === 'season') h += `<div style="font-size:.8rem;color:#777;margin-top:8px">上一賽季「${esc(d.last.name)}」：${d.last.top.map((x, i) => ['👑', '🥈', '🥉'][i] + esc(x.name)).join('　')}</div>`;
     if (d.hidden) h += `<div style="font-size:.8rem;color:#dc3545;margin-top:6px">你目前被管理員從排行榜隱藏</div>`;
     info.innerHTML = h;
-    list.innerHTML = d.top.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:10px;margin-top:6px;border-radius:10px;background:${x.me ? '#e8defb' : '#fff'};box-shadow:0 1px 3px rgba(0,0,0,.07)"><b style="width:34px;text-align:center;font-size:${x.rank <= 3 ? '1.3rem' : '1rem'}">${['🥇', '🥈', '🥉'][x.rank - 1] || x.rank}</b><span style="flex:1;overflow-wrap:anywhere">${x.crown ? x.crown + ' ' : ''}${esc(x.name)}${x.online ? ' <span style="color:#28a745;font-size:.7rem">●</span>' : ''}</span><b>${f(x.score)}</b></div>`).join('') || '<div style="text-align:center;color:#999;padding:30px">還沒有人上榜</div>';
+    list.innerHTML = d.top.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:10px;margin-top:6px;border-radius:10px;background:${x.me ? '#e8defb' : '#fff'};box-shadow:0 1px 3px rgba(0,0,0,.07)"><b style="width:34px;text-align:center;font-size:${x.rank <= 3 ? '1.3rem' : '1rem'}">${['🥇', '🥈', '🥉'][x.rank - 1] || x.rank}</b><span style="flex:1;overflow-wrap:anywhere">${x.crown ? x.crown + ' ' : ''}${esc(x.name)}${x.title ? ' ' + ttHtml(x.title) : ''}${x.online ? ' <span style="color:#28a745;font-size:.7rem">●</span>' : ''}</span><b>${f(x.score)}</b></div>`).join('') || '<div style="text-align:center;color:#999;padding:30px">還沒有人上榜</div>';
     me.style.display = 'block'; me.innerHTML = d.me ? `你的排名：第 <span style="color:#6f42c1;font-size:1.2rem">${d.me.rank}</span> 名 / ${d.total} 人　${f(d.me.score)}` : '你目前未上榜' + (d.board === 'season' && d.season ? '（遊玩後會自動加入賽季排名）' : '');
   };
   const load = async () => { try { data = await api('/api/leaderboard?board=' + lbBoard); draw(); } catch (e) { toast(e.message, '#dc3545'); } };
   drawTabs(); load(); lbTimer = setInterval(load, 15000);
   lbTick = setInterval(() => { const c = o.querySelector('#lbc'); if (c && data && data.season) c.textContent = left(data.season.end); }, 30000);
   document.body.appendChild(o);
+}
+
+// ================= 通行證 =================
+(() => { const st = document.createElement('style'); st.textContent = '.tt-plain{color:#6b7280}.tt-gold{color:#b7791f;font-weight:700}.tt-rainbow{font-weight:700;background:linear-gradient(90deg,#ec4899,#38bdf8,#34d399,#fbbf24,#ec4899);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ttflow 3s linear infinite}@keyframes ttflow{to{background-position:200% 0}}@media(prefers-reduced-motion:reduce){.tt-rainbow{animation:none}}'; document.head.appendChild(st); })();
+const ttHtml = t => t ? `<span class="tt-${t.style}">${esc(t.name)}</span>` : '';
+function passInit() { const b = $('button', 'position:fixed;right:12px;bottom:144px;z-index:9001;width:44px;height:44px;border-radius:50%;border:none;background:#0ea5e9;color:#fff;font-size:1.3rem;box-shadow:0 3px 10px rgba(0,0,0,.3)', '🎟️'); b.className = 'mc-fab'; b.onclick = openPass; document.body.appendChild(b); }
+async function openPass() {
+  const o = full(); o.style.cssText += ';justify-content:flex-start;padding:0;gap:0;background:#12306b;text-align:left;align-items:stretch;overflow-y:auto;color:#fff';
+  o.innerHTML = '<div id="px"></div>'; document.body.appendChild(o);
+  let d = null, sx = null; const box = o.querySelector('#px');
+  const left = t => { const m = Math.max(0, t - Date.now()); const dd = Math.floor(m / 864e5), hh = Math.floor(m % 864e5 / 36e5); return dd ? `${dd} 天 ${hh} 小時` : `${hh} 小時`; };
+  const card = (r, tk, l) => {
+    if (!r) return '<div style="height:84px;border-radius:10px;background:#ffffff12"></div>';
+    const got = (tk === 'f' ? d.cf : d.cp).includes(l), lock = tk === 'p' && !d.paid, ok = !lock && l <= d.lvl && !got;
+    const bg = tk === 'p' ? 'linear-gradient(160deg,#7c3aed,#c026d3)' : 'linear-gradient(160deg,#0ea5e9,#2563eb)';
+    return `<div data-k="${tk}${l}" style="position:relative;height:84px;box-sizing:border-box;border-radius:10px;background:${bg};padding:6px;font-size:.78rem;line-height:1.3;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;opacity:${got ? .5 : lock ? .6 : 1};${ok ? 'box-shadow:0 0 0 3px #fde047,0 0 14px #fde047;cursor:pointer' : ''}"><div>${esc(r.d)}</div>${r.t ? `<div style="margin-top:2px;background:#fff;border-radius:6px;padding:0 6px">${ttHtml(r.t)}</div>` : ''}${got ? '<div style="position:absolute;right:5px;top:2px;color:#86efac;font-size:1.1rem">✓</div>' : lock ? '<div style="position:absolute;right:5px;top:2px">🔒</div>' : ''}</div>`;
+  };
+  const act = async (body, msg) => { try { await save().catch(() => {}); d = await api('/api/pass', { body }); if (msg) toast(msg); draw(); } catch (e) { toast(e.message, '#dc3545'); } };
+  const draw = () => {
+    const pr0 = box.querySelector('#pr'); if (pr0) sx = pr0.scrollLeft;
+    const cur = d.xp % d.tierXp, max = d.lvl >= d.tiers, pct = max ? 100 : Math.floor(cur / d.tierXp * 100);
+    const lab = t => `<div style="height:84px;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;font-weight:700;font-size:.9rem;letter-spacing:2px">${t}</div>`;
+    const cols = d.rows.map(x => `<div style="flex:0 0 92px;display:flex;flex-direction:column;gap:6px">${card(x.f, 'f', x.l)}<div style="height:24px;line-height:24px;text-align:center;font-weight:700;border-radius:999px;background:${x.l <= d.lvl ? '#fde047' : '#ffffff22'};color:${x.l <= d.lvl ? '#1e293b' : '#fff'}">${x.l}</div>${card(x.p, 'p', x.l)}</div>`).join('');
+    const chip = (t, on, k) => `<button data-t="${k}" style="border:2px solid ${on ? '#fde047' : 'transparent'};background:#fff;border-radius:999px;padding:4px 12px;margin:0 6px 6px 0;font-size:.9rem">${t}</button>`;
+    box.innerHTML = `<div style="background:#0b1f4d;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:3"><b style="font-size:1.1rem">🎟️ 賽季通行證 S${d.n}</b><button id="pxx" style="background:#ffffff33;border:0;color:#fff;padding:6px 14px;border-radius:8px;font-size:1rem">關閉</button></div>
+<div style="padding:14px 16px 6px"><div style="display:flex;justify-content:space-between;font-size:.9rem"><b>等級 ${d.lvl} / ${d.tiers}</b><span>${max ? '已滿級' : `${cur} / ${d.tierXp} 經驗`}</span></div><div style="height:12px;border-radius:6px;background:#ffffff26;margin-top:6px;overflow:hidden"><div style="height:100%;width:${pct}%;background:#fde047"></div></div><div style="font-size:.8rem;opacity:.8;margin-top:6px">本季剩餘 ${left(d.end)}｜經驗來自重生與購買公司</div></div>
+<div style="padding:6px 16px 10px">${d.paid ? '<div style="font-size:.9rem">✅ 已解鎖付費排</div>' : `<button id="pxb" style="width:100%;border:0;border-radius:10px;padding:10px;font-size:1rem;font-weight:700;background:linear-gradient(160deg,#7c3aed,#c026d3);color:#fff">解鎖付費排（${d.price} 顆資本核心，你有 ${d.cores} 顆）</button>`}</div>
+<div id="pr" style="display:flex;gap:8px;overflow-x:auto;padding:4px 16px 12px"><div style="flex:0 0 30px;position:sticky;left:0;z-index:2;background:#12306b;color:#fff;box-shadow:8px 0 8px #12306b;display:flex;flex-direction:column;gap:6px">${lab('免費')}<div style="height:24px"></div>${lab('付費')}</div>${cols}</div>
+<div style="padding:6px 16px 40px"><b>我的稱號</b><div style="margin-top:8px">${d.titles.length ? chip('不顯示', !d.title, '') + d.titles.map(t => chip(ttHtml(t), d.title && d.title.id === t.id && d.title.n === t.n, t.id + '|' + t.n)).join('') : '<small style="opacity:.8">還沒有稱號，通行證的等級獎勵會送稱號</small>'}</div></div>`;
+    box.querySelector('#pxx').onclick = () => o.remove();
+    const bb = box.querySelector('#pxb'); if (bb) bb.onclick = () => { if (confirm(`花 ${d.price} 顆資本核心解鎖本季付費排？`)) act({ action: 'buy' }, '已解鎖付費排，前面等級的付費獎勵可以補領'); };
+    box.querySelectorAll('[data-k]').forEach(e => e.onclick = () => { const k = e.dataset.k, l = parseInt(k.slice(1)), tk = k[0], got = (tk === 'f' ? d.cf : d.cp).includes(l); if (got || l > d.lvl) return; if (tk === 'p' && !d.paid) return toast('請先解鎖付費排', '#dc3545'); act({ action: 'claim', track: tk === 'p' ? 'paid' : 'free', lvl: l }, '已領取'); });
+    box.querySelectorAll('[data-t]').forEach(e => e.onclick = () => { const [id, n] = e.dataset.t.split('|'); act({ action: 'title', id: id || null, n: n || 0 }); });
+    const pr = box.querySelector('#pr'); pr.scrollLeft = sx !== null ? sx : Math.max(0, (d.lvl - 1) * 100 - 20);
+  };
+  try { await save().catch(() => {}); d = await api('/api/pass'); draw(); } catch (e) { toast(e.message, '#dc3545'); o.remove(); }
 }
 
 function menu() {
@@ -280,7 +316,7 @@ async function start() {
   try {
     try { mcApplyCatalog(await api('/api/catalog')); } catch (e) {}
     const r = await api('/api/save'); rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } else await save();
-    unboot(); connect(); menu(); drawBadge(); friendsInit(); lbInit(); setInterval(() => !dead && save().catch(e => { if (e.data && e.data.stale) { if (!xferBusy && e.data.rev > rev) resync(); return; } if (/封鎖|未登入/.test(e.message)) blocked(e.message); else if (/異常/.test(e.message)) api('/api/save').then(r => { rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } toast('偵測到異常數據，已還原為伺服器進度', '#dc3545'); }).catch(() => {}); }), 5000);
+    unboot(); connect(); menu(); drawBadge(); friendsInit(); lbInit(); passInit(); setInterval(() => !dead && save().catch(e => { if (e.data && e.data.stale) { if (!xferBusy && e.data.rev > rev) resync(); return; } if (/封鎖|未登入/.test(e.message)) blocked(e.message); else if (/異常/.test(e.message)) api('/api/save').then(r => { rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } toast('偵測到異常數據，已還原為伺服器進度', '#dc3545'); }).catch(() => {}); }), 5000);
     window.addEventListener('pagehide', () => navigator.sendBeacon && 0);
   } catch (e) { if (/封鎖/.test(e.message)) blocked(e.message); else if (e.status === 0 || e.status >= 500 || e.status === 429) { waitMsg((e.message || '伺服器連線中') + '，自動重試中…'); await sleep(3000); boot(); } else { acc = null; clearAcc(); loginScreen(e.message || '登入已失效，請重新登入'); } }
 }
