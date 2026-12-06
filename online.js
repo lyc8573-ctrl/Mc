@@ -291,6 +291,11 @@ function friendsInit() {
 
 // ================= 賽季與排行榜 =================
 let lbBoard = 'season', lbTimer = null, lbTick = null;
+// 🎫 通行證專屬按鈕：放在 🏆 賽季按鈕的上面（🎁 禮物 → 🏆 賽季 → 🎫 通行證 由下往上）
+function passFab() {
+  const b = $('button', 'position:fixed;right:12px;bottom:144px;z-index:9001;width:44px;height:44px;border-radius:50%;border:none;background:linear-gradient(135deg,#f39c12,#e6005c);color:#fff;font-size:1.3rem;box-shadow:0 3px 10px rgba(0,0,0,.3)', '🎫');
+  b.className = 'mc-fab'; b.title = '通行證'; b.onclick = openPass; document.body.appendChild(b);
+}
 function lbInit() {
   const b = $('button', 'position:fixed;right:12px;bottom:92px;z-index:9001;width:44px;height:44px;border-radius:50%;border:none;background:#6f42c1;color:#fff;font-size:1.3rem;box-shadow:0 3px 10px rgba(0,0,0,.3)', '🏆');
   b.className = 'mc-fab'; b.onclick = openLb; document.body.appendChild(b);
@@ -330,13 +335,11 @@ function menu() {
     o.innerHTML = `<h3>👤 ${acc.name}</h3><div style="font-size:.8rem;color:#666">登入金鑰（換裝置用，請勿外流）<br><b style="user-select:all">${acc.key}</b></div>
     <input id="cd" placeholder="輸入兌換碼" style="padding:10px;width:240px;border:1px solid #ccc;border-radius:8px"><button class="btn gold" id="rd">兌換</button>
     <button class="btn gold" id="mb">💎 會員方案</button>
-    <button class="btn gold" id="ps">🎫 通行證</button>
     <button class="btn gold" id="tt">🏷 稱號</button>
     <button class="btn secondary" id="wsw">🌐 ${window.MC_WORLD ? '私服：' + (window.MC_WORLD_NAME || window.MC_WORLD) : '公服'}（切換）</button>
     <button class="btn secondary" id="cp">${needPw ? '設定密碼' : '修改密碼'}</button><button class="btn danger" id="lo">登出</button><button class="btn secondary" id="cl">關閉</button>`;
     o.querySelector('#cl').onclick = () => o.remove();
     o.querySelector('#mb').onclick = () => { o.remove(); openMember(); };
-    o.querySelector('#ps').onclick = () => { o.remove(); openPass(); };
     o.querySelector('#tt').onclick = () => { o.remove(); openTitles(); };
     o.querySelector('#wsw').onclick = () => { o.remove(); pickWorld(); };
     o.querySelector('#cp').onclick = () => { o.remove(); pwModal(); };
@@ -350,7 +353,7 @@ async function start() {
     try { mcApplyCatalog(await api('/api/catalog')); } catch (e) {}
     try { TT = await api('/api/titles'); } catch (e) {}
     const r = await api('/api/save'); rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } else await save();
-    unboot(); connect(); menu(); drawBadge(); friendsInit(); lbInit(); setInterval(() => !dead && save().catch(e => { if (e.data && e.data.stale) { if (!xferBusy && e.data.rev > rev) resync(); return; } if (/封鎖|未登入/.test(e.message)) blocked(e.message); else if (/異常/.test(e.message)) api('/api/save').then(r => { rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } toast('偵測到異常數據，已還原為伺服器進度', '#dc3545'); }).catch(() => {}); }), 5000);
+    unboot(); connect(); menu(); drawBadge(); friendsInit(); lbInit(); passFab(); setInterval(() => !dead && save().catch(e => { if (e.data && e.data.stale) { if (!xferBusy && e.data.rev > rev) resync(); return; } if (/封鎖|未登入/.test(e.message)) blocked(e.message); else if (/異常/.test(e.message)) api('/api/save').then(r => { rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } toast('偵測到異常數據，已還原為伺服器進度', '#dc3545'); }).catch(() => {}); }), 5000);
     window.addEventListener('pagehide', () => navigator.sendBeacon && 0);
   } catch (e) { if (/封鎖/.test(e.message)) blocked(e.message); else if (e.status === 0 || e.status >= 500 || e.status === 429) { waitMsg((e.message || '伺服器連線中') + '，自動重試中…'); await sleep(3000); boot(); } else { acc = null; clearAcc(); loginScreen(e.message || '登入已失效，請重新登入'); } }
 }
