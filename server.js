@@ -130,6 +130,39 @@ const btnBool = v => v === true || v === 'true' || v === 1 || v === '1';
 const btnMul = v => { const m = Number(v); if (!(m > 0 && m <= 1e6)) throw '收益倍率需大於 0、不超過 1000000'; return m; };
 const btnEff = p => { const g = db.settings.btn || {}, o = p.btn || {}; return { mul: o.mul !== undefined ? o.mul : (g.mul > 0 ? g.mul : 1), off: o.off !== undefined ? !!o.off : !!g.off, label: o.label !== undefined ? o.label : (g.label || '') }; };
 const pushBtn = p => sendTo(p.id, 'btn', btnEff(p));
+// ---------- 通行證（賽季制；高級路線用資本核心解鎖；經驗值由伺服器依「已通過檢查的存檔」變化計算）----------
+const PASS_LV = 30;
+const defPass = () => {
+  const levels = Array.from({ length: PASS_LV }, (_, i) => { const L = i + 1, five = L % 5 === 0;
+    return { xp: 150 + 50 * i,
+      free: L === PASS_LV ? { t: 'title', v: '通行證玩家', n: 1 } : five ? { t: 'buff', v: Math.min(5, Math.floor(L / 10) + 1), n: 1 } : { t: 'cores', v: 100 * L, n: 1 },
+      prem: L === PASS_LV ? { t: 'title', v: '傳說投資人', n: 2 } : five ? { t: 'buff', v: Math.min(5, Math.floor(L / 10) + 2), n: 3 } : { t: 'cores', v: 1500 * L, n: 1 } }; });
+  return { on: true, price: 500000, days: 28, cap: 3000, w: { co: 10, stk: 0.1, clk: 0.01, reb: 300, card: 100, btn: 100 }, levels };
+};
+const passCfg = () => (db.settings.pass = db.settings.pass || defPass());
+const passSeason = () => { const S = db.settings; if (!S.passSeason) S.passSeason = { sid: 1, endsAt: now() + passCfg().days * 86400e3 }; return S.passSeason; };
+function passMe(p) { const ss = passSeason(); if (!p.pass || p.pass.sid !== ss.sid) p.pass = { sid: ss.sid, xp: 0, prem: false, cf: [], cp: [] }; return p.pass; }
+function passLevel(xp, cfg) { let lv = 0, left = xp; for (const L of cfg.levels) { if (left >= L.xp) { left -= L.xp; lv++; } else return { lv, cur: left, need: L.xp }; } return { lv, cur: 0, need: 0 }; }
+function passPub(p) {
+  const cfg = passCfg(), ss = passSeason(), me = passMe(p), lv = passLevel(me.xp, cfg);
+  return { now: now(), on: cfg.on, sid: ss.sid, endsAt: ss.endsAt, price: cfg.price, levels: cfg.levels.map(l => ({ xp: l.xp, free: l.free, prem: l.prem })),
+    me: { xp: Math.floor(me.xp), level: lv.lv, cur: Math.floor(lv.cur), need: lv.need, prem: !!me.prem, cf: me.cf, cp: me.cp }, cores: Math.floor(Number(p.save && p.save.state && p.save.state.capitalCores) || 0) };
+}
+const pushPass = p => sendTo(p.id, 'pass', passPub(p));
+function passTrack(p, o, n) { // 依兩次存檔的差異計算經驗值（只算增加的部分，並設每次存檔上限）
+  const cfg = passCfg(); if (!cfg.on || !o || !o.state || !n || !n.state) return;
+  const w = cfg.w, me = passMe(p), os = o.state, ns = n.state;
+  const sum = a => (Array.isArray(a) ? a : []).reduce((t, c) => t + (Number(c && c.level) || 0), 0), sh = a => (Array.isArray(a) ? a : []).reduce((t, x) => t + (Number(x) || 0), 0);
+  const d = (a, b) => Math.max(0, (Number(a) || 0) - (Number(b) || 0));
+  let xp = d(sum(n.companies), sum(o.companies)) * w.co + d(sh(n.stocks), sh(o.stocks)) * w.stk + d((ns.stats || {}).clicks, (os.stats || {}).clicks) * w.clk + d(ns.rebirths, os.rebirths) * w.reb + d(ns.maxCardOwnedLevel, os.maxCardOwnedLevel) * w.card + d(ns.btnOwned, os.btnOwned) * w.btn;
+  if (!(xp > 0)) return; xp = Math.min(xp, cfg.cap);
+  const before = passLevel(me.xp, cfg).lv; me.xp += xp; touch(); if (passLevel(me.xp, cfg).lv !== before) pushPass(p);
+}
+function passGrant(p, r, msg) {
+  if (r.t === 'title') { const x = giveTitle(p, r.v, r.n); queue(p, mkCmd({ type: 'msg', msg: `🏷 獲得稱號「${x.t}」` })); pushTitles(p); return; }
+  queue(p, mkCmd(r.t === 'buff' ? { type: 'buff', rarity: r.v, count: r.n || 1, msg } : { type: r.t, value: r.v, msg })); }
+setInterval(() => { const ss = passSeason(), cfg = passCfg(); if (cfg.on && now() >= ss.endsAt) { ss.sid++; ss.endsAt = now() + cfg.days * 86400e3; log(`通行證新賽季開始（第 ${ss.sid} 季）`); touch(); conns.forEach((_, id) => db.players[id] && pushPass(db.players[id])); } }, 30000);
+
 // ---------- 活動引擎 ----------
 const PRIZE_TYPES = ['droprain', 'lottery', 'login', 'packet', 'contest'];
 const MONEYISH = ['money', 'cores'];
@@ -391,7 +424,12 @@ function vet(p, s) {
 db.chats = db.chats || {}; db.unread = db.unread || {}; db.xfers = db.xfers || [];
 const pairKey = (a, b) => a < b ? a + '_' + b : b + '_' + a;
 const fr = p => { p.friends = p.friends || {}; p.reqIn = p.reqIn || []; p.reqOut = p.reqOut || []; return p; };
-const pubP = p => ({ id: p.id, name: p.name, online: online(p.id) && !isBanned(p), lastSeen: p.lastSeen });
+// ---------- 稱號（通行證等獎勵取得；樣式 1 = 一般（金色流光）、2 = 高級（彩虹流光））----------
+function titleClean(t, st) { t = String(t || '').trim().slice(0, 10); if (!t) throw '稱號不可空白'; return { t, s: parseInt(st) === 2 ? 2 : 1 }; }
+function giveTitle(p, t, st) { const x = titleClean(t, st); p.titles = p.titles || []; const ex = p.titles.find(y => y.t === x.t); if (ex) ex.s = Math.max(ex.s, x.s); else p.titles.push(x); if (!p.title) p.title = x.t; touch(); return x; }
+const titleOf = p => { const x = p.title && (p.titles || []).find(y => y.t === p.title); return x ? { t: x.t, s: x.s } : null; };
+const pushTitles = p => sendTo(p.id, 'titles', { owned: p.titles || [], equipped: p.title || null });
+const pubP = p => ({ id: p.id, name: p.name, online: online(p.id) && !isBanned(p), lastSeen: p.lastSeen, title: titleOf(p) });
 function friendsView(me) {
   fr(me); const tag = id => db.players[id];
   return {
@@ -594,8 +632,32 @@ async function api(req, res, url) {
       pl.lastSeen = now(); touch();
       if (reject) return json(res, 422, { error: '偵測到異常數據，已還原為伺服器進度' });
       if (pl.save && (!pl.snaps || !pl.snaps.length || now() - pl.snaps[0].t > 30 * 60000)) { pl.snaps = pl.snaps || []; pl.snaps.unshift({ t: now(), save: pl.save }); pl.snaps.length = Math.min(pl.snaps.length, 8); }
-      pl.save = s; pl.lastSaveAt = now(); const SS = seasonOn(); if (SS && SS.metric === 'gain') SS.peak[pl.id] = Math.max(SS.peak[pl.id] || 0, (s.state.balance || 0) + (s.state.bankDeposit || 0));
+      const oldSave = pl.save; pl.save = s; pl.lastSaveAt = now(); if (!v.reasons.length) { try { passTrack(pl, oldSave, s); } catch (e) { console.error(e); } } const SS = seasonOn(); if (SS && SS.metric === 'gain') SS.peak[pl.id] = Math.max(SS.peak[pl.id] || 0, (s.state.balance || 0) + (s.state.bankDeposit || 0));
       return json(res, 200, { ok: true, rev: pl.rev || 0 });
+    }
+    if (p === '/api/titles' && m === 'GET') return json(res, 200, { owned: pl.titles || [], equipped: pl.title || null });
+    if (p === '/api/titles' && m === 'POST') {
+      const b = await body(req);
+      if (b.action === 'equip') { const t = b.text === null || b.text === '' || b.text === undefined ? null : String(b.text); if (t !== null && !(pl.titles || []).some(x => x.t === t)) return json(res, 400, { error: '你還沒有這個稱號' }); pl.title = t; touch(); pushTitles(pl); return json(res, 200, { owned: pl.titles || [], equipped: pl.title || null }); }
+      return json(res, 400, { error: '未知操作' });
+    }
+    if (p === '/api/pass' && m === 'GET') return json(res, 200, passPub(pl));
+    if (p === '/api/pass' && m === 'POST') {
+      const b = await body(req), cfg = passCfg(), me = passMe(pl); if (!cfg.on) return json(res, 400, { error: '通行證目前未開放' });
+      if (b.action === 'buy') {
+        if (me.prem) return json(res, 400, { error: '你已經解鎖本賽季的高級路線了' });
+        const have = Math.floor(Number(pl.save && pl.save.state && pl.save.state.capitalCores) || 0); if (have < cfg.price) return json(res, 400, { error: `資本核心不足（需要 ${cfg.price}，目前 ${have}）` });
+        queue(pl, mkCmd({ type: 'cores', value: -cfg.price, msg: '🎫 解鎖通行證高級路線' })); pl.save.state.capitalCores = have - cfg.price; me.prem = true;
+        log(`通行證解鎖高級路線：${pl.name}`); touch(); pushPass(pl); return json(res, 200, passPub(pl));
+      }
+      if (b.action === 'claim') {
+        const lv = parseInt(b.level), tr = b.track === 'prem' ? 'prem' : 'free', L = cfg.levels[lv - 1]; if (!L) return json(res, 400, { error: '沒有這個等級' });
+        if (lv > passLevel(me.xp, cfg).lv) return json(res, 400, { error: '還沒達到這個等級' }); if (tr === 'prem' && !me.prem) return json(res, 400, { error: '要先解鎖高級路線' });
+        const arr = tr === 'prem' ? me.cp : me.cf; if (arr.includes(lv)) return json(res, 400, { error: '已經領過了' });
+        const r = L[tr]; if (!r || !r.t) return json(res, 400, { error: '這一級沒有獎勵' });
+        passGrant(pl, r, `🎫 通行證 Lv.${lv}${tr === 'prem' ? '（高級）' : ''}`); arr.push(lv); touch(); pushPass(pl); return json(res, 200, passPub(pl));
+      }
+      return json(res, 400, { error: '未知操作' });
     }
     if (p === '/api/catalog' && m === 'GET') return json(res, 200, pubCat());
     if (p === '/api/sub' && m === 'GET') return json(res, 200, subPub(pl));
@@ -627,7 +689,7 @@ async function api(req, res, url) {
       const S = seasonOn(), metric = board === 'season' ? (S ? S.metric : 'wealth') : board, r = rankingCached(board), me = r.findIndex(x => x.p === pl), sc = x => (metric === 'rebirths' || metric === 'card') ? Math.floor(x) : Math.floor(x);
       const last = db.seasonHistory.find(h => h.settled);
       return json(res, 200, { board, metric, season: seasonPub(), total: r.length, hidden: !!pl.hideLb, last: last ? { name: last.name, top: last.top.slice(0, 3) } : null,
-        top: r.slice(0, 50).map((x, i) => ({ rank: i + 1, name: x.p.name, crown: crownOf(x.p), score: sc(x.s), online: online(x.p.id), me: x.p === pl })), me: me >= 0 ? { rank: me + 1, score: sc(r[me].s) } : null });
+        top: r.slice(0, 50).map((x, i) => ({ rank: i + 1, name: x.p.name, crown: crownOf(x.p), title: titleOf(x.p), score: sc(x.s), online: online(x.p.id), me: x.p === pl })), me: me >= 0 ? { rank: me + 1, score: sc(r[me].s) } : null });
     }
     if (p === '/api/setpw' && m === 'POST') {
       const b = await body(req), np = String(b.pw || '');
@@ -660,7 +722,7 @@ async function api(req, res, url) {
   }
   // ---- 後台 ----
   if (p === '/admin/api/login' && m === 'POST') {
-    const ip = req.socket.remoteAddress, f = fails.get(ip) || { n: 0, t: 0 };
+    const ip = ipOf(req), f = fails.get(ip) || { n: 0, t: 0 };
     if (f.n >= 5 && now() - f.t < 60000) return json(res, 429, { error: '嘗試過多，請 1 分鐘後再試' });
     const b = await body(req);
     if (b.password !== ADMIN_PASSWORD) { fails.set(ip, { n: f.n + 1, t: now() }); return json(res, 401, { error: '密碼錯誤' }); }
@@ -764,7 +826,7 @@ async function api(req, res, url) {
         if (b.action === 'delete') conns.forEach((_, id) => db.players[id] && sendTo(id, 'reload', { msg: '管理員已調整企業／股票，已同步你的進度' }));
         broadcast('market', mktFull()); return json(res, 200, { ok: true });
       }
-      if (p === '/admin/api/worlds' && m === 'GET') return json(res, 200, { max: MAX_WORLDS, worlds: Object.entries(db.worlds || {}).map(([code, w]) => ({ code, name: w.name, created: w.created, running: worldProcs.has(code) })) });
+      if (p === '/admin/api/worlds' && m === 'GET') return json(res, 200, { max: MAX_WORLDS, worlds: Object.entries(db.worlds || {}).map(([code, w]) => { const i = worldInfo[code] || {}; return { code, name: w.name, created: w.created, running: !!i.ready, fails: i.fails || 0, lastCode: i.lastCode, log: (i.log || []).slice(-12) }; }) });
       if (p === '/admin/api/worlds' && m === 'POST') {
         if (WORLD) throw '私服裡不能再建立私服';
         if (b.action === 'create') {
@@ -776,8 +838,35 @@ async function api(req, res, url) {
         if (b.action === 'rename') { const w = db.worlds[String(b.code || '').toUpperCase()]; if (!w) throw '找不到私服'; const name = String(b.name || '').trim().slice(0, 20); if (!name) throw '請輸入私服名稱'; w.name = name; touch(); return json(res, 200, { ok: true, note: '名稱會在私服下次重啟後生效' }); }
         if (b.action === 'delete') {
           const code = String(b.code || '').toUpperCase(), w = db.worlds[code]; if (!w) throw '找不到私服';
-          delete db.worlds[code]; const ch = worldProcs.get(code); if (ch) ch.kill('SIGTERM'); log(`刪除私服：${w.name}（${code}）`); touch();
+          delete db.worlds[code]; delete worldInfo[code]; const ch = worldProcs.get(code); if (ch) ch.kill('SIGTERM'); log(`刪除私服：${w.name}（${code}）`); touch();
           setTimeout(() => { try { fs.rmSync(path.join(DATA_DIR, 'worlds', code), { recursive: true, force: true }); } catch {} }, 4000); return json(res, 200, { ok: true });
+        }
+        throw '未知操作';
+      }
+      if (p === '/admin/api/title' && m === 'GET') { const t = db.players[String(url.searchParams.get('id') || '')]; if (!t) throw '找不到玩家'; return json(res, 200, { owned: t.titles || [], equipped: t.title || null }); }
+      if (p === '/admin/api/title' && m === 'POST') {
+        const t = db.players[b.id]; if (!t) throw '找不到玩家';
+        if (b.action === 'give') { const x = giveTitle(t, b.text, b.style); log(`後台發放稱號：${t.name}「${x.t}」`); queue(t, mkCmd({ type: 'msg', msg: `🏷 獲得稱號「${x.t}」` })); pushTitles(t); return json(res, 200, { ok: true }); }
+        if (b.action === 'take') { const txt = String(b.text || ''); t.titles = (t.titles || []).filter(x => x.t !== txt); if (t.title === txt) t.title = (t.titles[0] || {}).t || null; log(`後台收回稱號：${t.name}「${txt}」`); touch(); pushTitles(t); return json(res, 200, { ok: true }); }
+        throw '未知操作';
+      }
+      if (p === '/admin/api/pass' && m === 'GET') return json(res, 200, { cfg: passCfg(), season: passSeason(), now: now() });
+      if (p === '/admin/api/pass' && m === 'POST') {
+        const pushAll = () => conns.forEach((_, id) => db.players[id] && pushPass(db.players[id]));
+        if (b.action === 'newseason') { const ss = passSeason(); ss.sid++; ss.endsAt = now() + passCfg().days * 86400e3; log(`後台開啟通行證新賽季（第 ${ss.sid} 季）`); touch(); pushAll(); return json(res, 200, { ok: true }); }
+        if (b.action === 'reset') { db.settings.pass = defPass(); log('通行證設定已還原為預設'); touch(); pushAll(); return json(res, 200, { ok: true }); }
+        if (b.action === 'givexp') { const t = db.players[b.id]; if (!t) throw '找不到玩家'; const x = Number(b.xp); if (!Number.isFinite(x) || x < -1e6 || x > 1e6) throw '經驗值需介於 -1000000 ~ 1000000'; const me = passMe(t); me.xp = Math.max(0, me.xp + x); log(`後台給 ${t.name} 通行證經驗 ${x}`); touch(); pushPass(t); return json(res, 200, { ok: true }); }
+        if (b.action === 'save') {
+          const c = b.cfg || {}, num = (x, lo, hi, name) => { x = Number(x); if (!Number.isFinite(x) || x < lo || x > hi) throw `${name}需介於 ${lo} ~ ${hi}`; return x; };
+          const rew = (r, i, tr) => { if (!r || !r.t) return { t: '', v: 0, n: 1 }; if (!['cores', 'buff', 'money', 'title'].includes(r.t)) throw `第 ${i + 1} 級${tr}獎勵類型錯誤`;
+            if (r.t === 'title') { const x = titleClean(r.v, r.n); return { t: 'title', v: x.t, n: x.s }; } const v = Number(r.v), n = Math.floor(Number(r.n) || 1);
+            if (r.t === 'buff') { if (!(Number.isInteger(v) && v >= 0 && v <= 5)) throw `第 ${i + 1} 級${tr} Buff 稀有度需 0~5`; if (!(n >= 1 && n <= 500)) throw `第 ${i + 1} 級${tr} Buff 數量需 1~500`; return { t: 'buff', v, n }; }
+            if (!Number.isFinite(v) || v < 0 || v > 1e30) throw `第 ${i + 1} 級${tr}獎勵數值不正確`; return { t: r.t, v, n: 1 }; };
+          const lv = Array.isArray(c.levels) ? c.levels : []; if (lv.length < 1 || lv.length > 60) throw '等級數需 1~60';
+          const w = c.w || {}, nw = {}; for (const k of ['co', 'stk', 'clk', 'reb', 'card', 'btn']) nw[k] = num(w[k], 0, 1e6, '經驗權重');
+          db.settings.pass = { on: !!c.on, price: Math.floor(num(c.price, 0, 1e12, '高級路線價格')), days: Math.floor(num(c.days, 1, 365, '賽季天數')), cap: num(c.cap, 1, 1e7, '每次存檔經驗上限'), w: nw,
+            levels: lv.map((x, i) => ({ xp: Math.floor(num(x.xp, 1, 1e9, `第 ${i + 1} 級需要經驗`)), free: rew(x.free, i, '免費'), prem: rew(x.prem, i, '高級') })) };
+          log('通行證設定已更新'); touch(); pushAll(); return json(res, 200, { ok: true });
         }
         throw '未知操作';
       }
@@ -899,12 +988,22 @@ const SELF_URL = process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL ||
 const MAX_WORLDS = Math.max(1, Number(process.env.MAX_WORLDS) || 3);
 const worldProcs = new Map(); let stopping = false;
 db.worlds = db.worlds || {};
+const worldInfo = {}; // code -> { ready, fails, lastCode, started, log: [] }
 function spawnWorld(code) {
   const w = db.worlds[code]; if (WORLD || !w || worldProcs.has(code)) return;
   const dir = path.join(DATA_DIR, 'worlds', code); fs.mkdirSync(dir, { recursive: true });
   const env = Object.assign({}, process.env, { WORLD_CODE: code, WORLD_NAME: w.name, PORT: String(w.port), DATA_DIR: dir, GH_PATH: `mc-world-${code}.json`, KEEPALIVE: 'off' });
-  const ch = cp.fork(__filename, [], { env }); worldProcs.set(code, ch);
-  ch.on('exit', () => { worldProcs.delete(code); if (!stopping && db.worlds[code]) setTimeout(() => spawnWorld(code), 3000); });
+  const info = worldInfo[code] = worldInfo[code] || { ready: false, fails: 0, lastCode: null, started: 0, log: [] };
+  info.ready = false; info.started = now();
+  const ch = cp.fork(__filename, [], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }); worldProcs.set(code, ch);
+  const grab = d => String(d).split('\n').filter(Boolean).forEach(l => { info.log.push(l.slice(0, 300)); if (info.log.length > 30) info.log.shift(); console.log(`[私服 ${code}] ${l}`); });
+  ch.stdout.on('data', grab); ch.stderr.on('data', grab);
+  ch.on('message', msg => { if (msg && msg.ready) info.ready = true; });
+  ch.on('error', e => grab('啟動錯誤：' + e.message));
+  ch.on('exit', c => {
+    worldProcs.delete(code); info.ready = false; info.lastCode = c; info.fails = now() - info.started > 60000 ? 1 : info.fails + 1;
+    if (!stopping && db.worlds[code]) { const wait = Math.min(60000, 3000 * Math.pow(2, Math.min(info.fails - 1, 5))); grab(`私服已結束（代碼 ${c}），${Math.round(wait / 1000)} 秒後重試`); setTimeout(() => spawnWorld(code), wait); }
+  });
 }
 function proxyWorld(port, req, res) {
   const headers = Object.assign({}, req.headers); if (!headers['x-forwarded-for']) headers['x-forwarded-for'] = req.socket.remoteAddress || '';
@@ -932,7 +1031,7 @@ http.createServer((req, res) => {
     hdr['Set-Cookie'] = `mcdev=${dev}; Max-Age=31536000; Path=/; SameSite=Lax; HttpOnly`;
   }
   fs.readFile(fp, (e, d) => { if (e) { res.writeHead(404); return res.end('Not found'); } res.writeHead(200, Object.assign({ 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' }, hdr)); res.end(d); });
-}).listen(...(WORLD ? [PORT, '127.0.0.1'] : [PORT]), () => { console.log(WORLD ? `私服 ${WORLD}（${WORLD_NAME}）：127.0.0.1:${PORT}` : `極簡資本伺服器：http://localhost:${PORT}　後台：http://localhost:${PORT}/admin`); if (!WORLD) Object.keys(db.worlds).forEach(spawnWorld); });
+}).listen(...(WORLD ? [PORT, '127.0.0.1'] : [PORT]), () => { console.log(WORLD ? `私服 ${WORLD}（${WORLD_NAME}）：127.0.0.1:${PORT}` : `極簡資本伺服器：http://localhost:${PORT}　後台：http://localhost:${PORT}/admin`); if (WORLD && process.send) process.send({ ready: true }); if (!WORLD) Object.keys(db.worlds).forEach(spawnWorld); });
 if (SELF_ON) { // 每 9 分鐘用公開網址打一次自己：Render 免費方案 15 分鐘沒有外部流量就會休眠
   const pingSelf = () => fetch(SELF_URL.replace(/\/$/, '') + '/healthz?self=1').catch(() => {});
   setTimeout(pingSelf, 60e3); setInterval(pingSelf, 9 * 60e3); console.log('保活：每 9 分鐘自我探測 ' + SELF_URL);

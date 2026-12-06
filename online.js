@@ -24,6 +24,69 @@ const full = () => $('div', 'position:fixed;inset:0;z-index:99999;background:#ff
 const toast = (t, bg = '#28a745') => { const e = $('div', `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99998;background:${bg};color:#fff;padding:10px 16px;border-radius:10px;max-width:90vw;box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:.95rem`, t); document.body.appendChild(e); setTimeout(() => e.remove(), 4500); };
 const refresh = () => { try { state.equippedBuffs = state.equippedBuffs.map(b => buffs[b.id] || b); recalcMultiplier(); renderBuffSlots(); renderCurrentCard(); renderCompanies(); renderStocks(); renderFriendList(); updateUI(); } catch (e) { console.error(e); } };
 
+// ================= 稱號（一般：金色流光；高級：彩虹流光）=================
+(function () { const st = document.createElement('style'); st.textContent = `
+@keyframes ttlShine{0%{background-position:150% 0}100%{background-position:-50% 0}}
+@keyframes ttlRain{0%{background-position:0 0}100%{background-position:300% 0}}
+.ttl{font-weight:800;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;display:inline-block;letter-spacing:.5px}
+.ttl-1{background-image:linear-gradient(100deg,#f5b400 0%,#ffd84a 35%,#fff7c9 50%,#ffd84a 65%,#f5b400 100%);background-size:250% 100%;animation:ttlShine 2.4s linear infinite}
+.ttl-2{background-image:linear-gradient(90deg,#ffb3ec,#c9a7ff,#9fe6ff,#b8ffd1,#fff3a8,#ffb3ec);background-size:300% 100%;animation:ttlRain 3.2s linear infinite}`; document.head.appendChild(st); })();
+const ttl = t => t && t.t ? `<span style="background:#15151d;border-radius:6px;padding:1px 7px;margin-left:4px;display:inline-block;font-size:.78em;vertical-align:middle"><span class="ttl ttl-${t.s === 2 ? 2 : 1}">${esc(t.t)}</span></span>` : '';
+let TT = { owned: [], equipped: null }, ttBox = null;
+const myTitle = () => (TT.owned.find(x => x.t === TT.equipped) || null);
+function openTitles() {
+  if (ttBox) return; const o = full(); o.style.background = 'rgba(255,255,255,.98)'; o.style.justifyContent = 'flex-start'; o.style.overflowY = 'auto'; ttBox = o; document.body.appendChild(o);
+  o.innerHTML = '<h3>🏷 稱號</h3><div>載入中…</div>'; api('/api/titles').then(d => { TT = d; drawTitles(); }).catch(e => { toast(e.message, '#dc3545'); closeTitles(); });
+}
+function closeTitles() { if (ttBox) { ttBox.remove(); ttBox = null; } }
+function drawTitles() {
+  const o = ttBox; if (!o) return;
+  const rows = TT.owned.map(x => `<div style="display:flex;align-items:center;gap:8px;width:100%;max-width:340px;border:2px solid ${x.t === TT.equipped ? '#f39c12' : '#ddd'};border-radius:12px;padding:8px 10px"><span style="flex:1;text-align:left">${ttl(x)}<div style="font-size:.72rem;color:#999;margin-top:2px">${x.s === 2 ? '高級稱號' : '一般稱號'}</div></span><button class="btn ${x.t === TT.equipped ? 'secondary' : 'gold'}" data-t="${esc(x.t)}">${x.t === TT.equipped ? '卸下' : '佩戴'}</button></div>`).join('');
+  o.innerHTML = `<h3>🏷 稱號</h3><div style="font-size:.85rem;color:#666">目前：${myTitle() ? ttl(myTitle()) : '沒有佩戴'}</div>${rows || '<div style="color:#999;padding:20px">還沒有稱號。完成通行證可以拿到！</div>'}<button class="btn secondary" id="ttc">關閉</button>`;
+  o.querySelector('#ttc').onclick = closeTitles;
+  o.querySelectorAll('button[data-t]').forEach(b => b.onclick = () => api('/api/titles', { body: { action: 'equip', text: b.dataset.t === TT.equipped ? null : b.dataset.t } }).then(d => { TT = d; drawTitles(); }).catch(e => toast(e.message, '#dc3545')));
+}
+// ================= 通行證 =================
+let PASS = null, passBox = null;
+const RAR = ['普通', '稀有', '史詩', '傳說', '神話', '創世'];
+const rewTxt = r => !r || !r.t ? '—' : r.t === 'title' ? '稱號<br>' + ttl({ t: r.v, s: r.n }) : r.t === 'cores' ? `${cn(r.v)} 資本核心` : r.t === 'money' ? `$${cn(r.v)}` : `${RAR[r.v] || '?'} Buff ×${r.n || 1}`;
+function openPass() {
+  if (passBox) return; const o = full(); o.style.background = 'rgba(255,255,255,.98)'; o.style.justifyContent = 'flex-start'; o.style.overflowY = 'auto'; passBox = o; document.body.appendChild(o);
+  o.innerHTML = '<h3>🎫 通行證</h3><div>載入中…</div>';
+  api('/api/pass').then(d => setPass(d)).catch(e => { toast(e.message, '#dc3545'); closePass(); });
+}
+function closePass() { if (passBox) { passBox.remove(); passBox = null; } }
+function drawPass() {
+  const o = passBox, d = PASS; if (!o || !d) return; const me = d.me, n = d.levels.length, left = Math.max(0, d.endsAt - (Date.now() + (d.now - d.fetched || 0)));
+  const days = Math.floor(left / 86400e3), hrs = Math.floor(left % 86400e3 / 3600e3);
+  const cell = (tr, i) => {
+    const r = d.levels[i][tr], lv = i + 1, got = (tr === 'prem' ? me.cp : me.cf).includes(lv), reached = me.level >= lv, locked = tr === 'prem' && !me.prem;
+    const base = 'flex:1;min-width:0;border:2px solid #ddd;border-radius:10px;padding:6px;font-size:.78rem;text-align:center;';
+    if (!r || !r.t) return `<div style="${base}color:#bbb">—</div>`;
+    if (got) return `<div style="${base}color:#999;background:#f3f3f3">✓ 已領取<br>${rewTxt(r)}</div>`;
+    if (reached && !locked) return `<button data-tr="${tr}" data-lv="${lv}" style="${base}border-color:#f39c12;background:#fff7e0;color:#333;font-weight:bold;cursor:pointer">${rewTxt(r)}<br><span style="color:#d97706">點此領取</span></button>`;
+    return `<div style="${base}color:#999">${locked && reached ? '🔒 高級路線' : '🔒'}<br>${rewTxt(r)}</div>`;
+  };
+  const rows = d.levels.map((l, i) => `<div style="display:flex;gap:6px;align-items:stretch;width:100%;max-width:360px"><div style="width:44px;display:flex;align-items:center;justify-content:center;font-weight:bold;color:${me.level >= i + 1 ? '#f39c12' : '#aaa'}">${i + 1}</div>${cell('free', i)}${cell('prem', i)}</div>`).join('');
+  o.innerHTML = `<h3>🎫 通行證　第 ${d.sid} 季</h3>
+  <div style="font-size:.8rem;color:#666">賽季剩 ${days} 天 ${hrs} 小時（結束後沒領的獎勵會消失）</div>
+  <div style="width:100%;max-width:340px"><div style="display:flex;justify-content:space-between;font-size:.85rem"><b>Lv.${me.level} / ${n}</b><span>${me.need ? `${me.cur} / ${me.need} 經驗` : '已滿級'}</span></div><div style="height:10px;background:#e9ecef;border-radius:5px;overflow:hidden"><div style="height:100%;width:${me.need ? Math.min(100, me.cur / me.need * 100) : 100}%;background:#f39c12"></div></div></div>
+  ${me.prem ? '<div style="color:#198754;font-weight:bold;font-size:.9rem">✅ 已解鎖高級路線</div>' : `<button class="btn gold" id="psb">🔓 解鎖高級路線（${cn(d.price)} 資本核心）</button><div style="font-size:.75rem;color:#888">你目前有 ${cn(d.cores)} 資本核心</div>`}
+  <div style="display:flex;gap:6px;width:100%;max-width:360px;font-size:.8rem;font-weight:bold"><div style="width:44px">等級</div><div style="flex:1;text-align:center">免費</div><div style="flex:1;text-align:center;color:#d97706">高級</div></div>
+  ${rows}
+  <div style="font-size:.72rem;color:#888;max-width:340px">經驗來源：升級公司、買進股票、重生、升級卡片與按鈕、點擊。</div>
+  <button class="btn secondary" id="psc">關閉</button>`;
+  o.querySelector('#psc').onclick = closePass;
+  const pb = o.querySelector('#psb'); if (pb) pb.onclick = buyPass;
+  o.querySelectorAll('button[data-lv]').forEach(b => b.onclick = () => claimPass(b.dataset.tr, parseInt(b.dataset.lv)));
+}
+const setPass = d => { d.fetched = Date.now(); PASS = d; drawPass(); };
+async function claimPass(track, level) { try { setPass(await api('/api/pass', { body: { action: 'claim', track, level } })); } catch (e) { toast(e.message, '#dc3545'); } }
+async function buyPass() {
+  if (!PASS || PASS.cores < PASS.price) return toast('資本核心不足', '#dc3545');
+  if (!confirm(`花 ${cn(PASS.price)} 資本核心解鎖本賽季的高級路線？`)) return;
+  try { await save(); setPass(await api('/api/pass', { body: { action: 'buy' } })); toast('🎫 已解鎖高級路線'); } catch (e) { toast(e.message, '#dc3545'); }
+}
 // ================= 私服（獨立世界）=================
 async function pickWorld() {
   const cur = window.MC_WORLD || '';
@@ -154,6 +217,8 @@ function connect() {
   es.addEventListener('pts', e => { window.MC_PTS = JSON.parse(e.data); });
   es.addEventListener('events', e => { const d = JSON.parse(e.data); off = d.now - Date.now(); evs = d.events; });
   es.addEventListener('sub', e => setSub(JSON.parse(e.data)));
+  es.addEventListener('titles', e => { try { TT = JSON.parse(e.data); if (ttBox) drawTitles(); } catch (err) {} });
+  es.addEventListener('pass', e => { try { setPass(JSON.parse(e.data)); } catch (err) {} });
   es.addEventListener('market', e => { const d = JSON.parse(e.data); try {
     if (d.p.length !== stocks.length) { if (!window.__catBusy) { window.__catBusy = 1; api('/api/catalog').then(c => { mcApplyCatalog(c); }).catch(() => {}).then(() => setTimeout(() => { window.__catBusy = 0; }, 3000)); } }
     stocks.forEach((s, i) => { if (d.p[i] === undefined) return; s.price = d.p[i]; if (d.h && d.h[i]) s.history = d.h[i].slice(); else { s.history.push(s.price); s.history.shift(); } });
@@ -187,7 +252,7 @@ function drawFriends() {
   if (!FD.friends.length) root.appendChild($('div', 'color:#999;text-align:center;padding:16px;border:1px dashed #ddd;border-radius:10px;font-size:.88rem', '還沒有好友。輸入對方的玩家名稱送出邀請吧！'));
   list.forEach(f => {
     const c = $('div', 'background:#fff;border:1px solid #e8e8e8;border-radius:12px;padding:10px;margin-bottom:6px;display:flex;flex-direction:column;gap:6px');
-    c.innerHTML = `<div style="display:flex;align-items:center;gap:6px"><span style="color:${f.online ? '#28a745' : '#bbb'};font-size:1.1rem">●</span><b style="flex:1;overflow-wrap:anywhere">${f.fav ? '⭐ ' : ''}${esc(f.nick || f.name)}${f.nick ? ` <small style="color:#999">(${esc(f.name)})</small>` : ''}</b><small style="color:#888">${f.online ? '在線' : '離線'}</small></div>
+    c.innerHTML = `<div style="display:flex;align-items:center;gap:6px"><span style="color:${f.online ? '#28a745' : '#bbb'};font-size:1.1rem">●</span><b style="flex:1;overflow-wrap:anywhere">${f.fav ? '⭐ ' : ''}${esc(f.nick || f.name)}${ttl(f.title)}${f.nick ? ` <small style="color:#999">(${esc(f.name)})</small>` : ''}</b><small style="color:#888">${f.online ? '在線' : '離線'}</small></div>
     <div style="font-size:.75rem;color:#777">重生 ${f.rebirths}｜最高卡片 Lv.${f.card}｜資產 $${fm(f.wealth)}｜${f.online ? '' : '最後上線 ' + new Date(f.lastSeen).toLocaleString('zh-TW') + '｜'}好友自 ${new Date(f.since).toLocaleDateString('zh-TW')}</div>`;
     const row = $('div', 'display:flex;gap:5px;flex-wrap:wrap');
     const chat = btn(`💬 聊天${f.unread ? ` (${f.unread})` : ''}`, () => openChat(f), f.unread ? '#dc3545' : '#0d6efd');
@@ -214,7 +279,7 @@ async function sendChat() { const i = document.getElementById('cx-in'); if (!i |
 function friendsInit() {
   const old = document.getElementById('friend-list-container'); if (!old) return; const box = old.closest('.list-item'); if (!box) return;
   const p2p = [...document.querySelectorAll('.list-item')].find(e => e.textContent.includes('P2P 跨裝置轉帳')); if (p2p) p2p.style.display = 'none'; // 改用伺服器轉帳，避免未驗證的 P2P 轉帳
-  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><strong>我的玩家名稱：${esc(acc.name)}</strong> <span id="fx-badge" style="color:#dc3545;font-size:.8rem"></span><div style="font-size:.78rem;color:#888;margin-top:2px">把名稱告訴朋友，或輸入對方名稱送出好友邀請</div></div></div>
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><strong>我的玩家名稱：${esc(acc.name)}</strong>${ttl(myTitle())} <span id="fx-badge" style="color:#dc3545;font-size:.8rem"></span><div style="font-size:.78rem;color:#888;margin-top:2px">把名稱告訴朋友，或輸入對方名稱送出好友邀請</div></div></div>
   <div style="display:flex;gap:6px;flex-wrap:wrap"><input id="fx-name" class="bank-input" style="flex:2;min-width:150px;text-align:left" placeholder="輸入對方玩家名稱" maxlength="16" autocomplete="off"><button class="btn gold" id="fx-add" style="white-space:nowrap">＋ 送出好友邀請</button></div>
   <input id="fx-q" type="search" class="bank-input" style="text-align:left" placeholder="搜尋好友…"><div id="fx-list"></div>`;
   box.querySelector('#fx-add').onclick = () => { const n = box.querySelector('#fx-name'); if (!n.value.trim()) return; act('/api/friends/request', { name: n.value.trim() }, '邀請已送出').then(() => n.value = ''); };
@@ -250,7 +315,7 @@ function openLb() {
     if (d.last && d.board === 'season') h += `<div style="font-size:.8rem;color:#777;margin-top:8px">上一賽季「${esc(d.last.name)}」：${d.last.top.map((x, i) => ['👑', '🥈', '🥉'][i] + esc(x.name)).join('　')}</div>`;
     if (d.hidden) h += `<div style="font-size:.8rem;color:#dc3545;margin-top:6px">你目前被管理員從排行榜隱藏</div>`;
     info.innerHTML = h;
-    list.innerHTML = d.top.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:10px;margin-top:6px;border-radius:10px;background:${x.me ? '#e8defb' : '#fff'};box-shadow:0 1px 3px rgba(0,0,0,.07)"><b style="width:34px;text-align:center;font-size:${x.rank <= 3 ? '1.3rem' : '1rem'}">${['🥇', '🥈', '🥉'][x.rank - 1] || x.rank}</b><span style="flex:1;overflow-wrap:anywhere">${x.crown ? x.crown + ' ' : ''}${esc(x.name)}${x.online ? ' <span style="color:#28a745;font-size:.7rem">●</span>' : ''}</span><b>${f(x.score)}</b></div>`).join('') || '<div style="text-align:center;color:#999;padding:30px">還沒有人上榜</div>';
+    list.innerHTML = d.top.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:10px;margin-top:6px;border-radius:10px;background:${x.me ? '#e8defb' : '#fff'};box-shadow:0 1px 3px rgba(0,0,0,.07)"><b style="width:34px;text-align:center;font-size:${x.rank <= 3 ? '1.3rem' : '1rem'}">${['🥇', '🥈', '🥉'][x.rank - 1] || x.rank}</b><span style="flex:1;overflow-wrap:anywhere">${x.crown ? x.crown + ' ' : ''}${esc(x.name)}${ttl(x.title)}${x.online ? ' <span style="color:#28a745;font-size:.7rem">●</span>' : ''}</span><b>${f(x.score)}</b></div>`).join('') || '<div style="text-align:center;color:#999;padding:30px">還沒有人上榜</div>';
     me.style.display = 'block'; me.innerHTML = d.me ? `你的排名：第 <span style="color:#6f42c1;font-size:1.2rem">${d.me.rank}</span> 名 / ${d.total} 人　${f(d.me.score)}` : '你目前未上榜' + (d.board === 'season' && d.season ? '（遊玩後會自動加入賽季排名）' : '');
   };
   const load = async () => { try { data = await api('/api/leaderboard?board=' + lbBoard); draw(); } catch (e) { toast(e.message, '#dc3545'); } };
@@ -265,10 +330,14 @@ function menu() {
     o.innerHTML = `<h3>👤 ${acc.name}</h3><div style="font-size:.8rem;color:#666">登入金鑰（換裝置用，請勿外流）<br><b style="user-select:all">${acc.key}</b></div>
     <input id="cd" placeholder="輸入兌換碼" style="padding:10px;width:240px;border:1px solid #ccc;border-radius:8px"><button class="btn gold" id="rd">兌換</button>
     <button class="btn gold" id="mb">💎 會員方案</button>
+    <button class="btn gold" id="ps">🎫 通行證</button>
+    <button class="btn gold" id="tt">🏷 稱號</button>
     <button class="btn secondary" id="wsw">🌐 ${window.MC_WORLD ? '私服：' + (window.MC_WORLD_NAME || window.MC_WORLD) : '公服'}（切換）</button>
     <button class="btn secondary" id="cp">${needPw ? '設定密碼' : '修改密碼'}</button><button class="btn danger" id="lo">登出</button><button class="btn secondary" id="cl">關閉</button>`;
     o.querySelector('#cl').onclick = () => o.remove();
     o.querySelector('#mb').onclick = () => { o.remove(); openMember(); };
+    o.querySelector('#ps').onclick = () => { o.remove(); openPass(); };
+    o.querySelector('#tt').onclick = () => { o.remove(); openTitles(); };
     o.querySelector('#wsw').onclick = () => { o.remove(); pickWorld(); };
     o.querySelector('#cp').onclick = () => { o.remove(); pwModal(); };
     o.querySelector('#rd').onclick = () => api('/api/redeem', { body: { code: o.querySelector('#cd').value } }).then(() => { toast('兌換成功'); o.remove(); }).catch(e => toast(e.message, '#dc3545'));
@@ -279,6 +348,7 @@ function menu() {
 async function start() {
   try {
     try { mcApplyCatalog(await api('/api/catalog')); } catch (e) {}
+    try { TT = await api('/api/titles'); } catch (e) {}
     const r = await api('/api/save'); rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } else await save();
     unboot(); connect(); menu(); drawBadge(); friendsInit(); lbInit(); setInterval(() => !dead && save().catch(e => { if (e.data && e.data.stale) { if (!xferBusy && e.data.rev > rev) resync(); return; } if (/封鎖|未登入/.test(e.message)) blocked(e.message); else if (/異常/.test(e.message)) api('/api/save').then(r => { rev = r.rev || 0; if (r.save) { applySavePackage(r.save); refresh(); } toast('偵測到異常數據，已還原為伺服器進度', '#dc3545'); }).catch(() => {}); }), 5000);
     window.addEventListener('pagehide', () => navigator.sendBeacon && 0);
