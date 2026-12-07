@@ -82,10 +82,72 @@ function drawPass() {
 }
 const setPass = d => { d.fetched = Date.now(); PASS = d; drawPass(); };
 async function claimPass(track, level) { try { setPass(await api('/api/pass', { body: { action: 'claim', track, level } })); } catch (e) { toast(e.message, '#dc3545'); } }
+// ===== 解鎖高級通行證動畫：掛鎖搖晃 → 開鎖閃光 → 彩虹卡片彈出 + 彩帶 + 獎勵總覽 =====
+function playUnlockAnim() {
+  if (document.getElementById('mc-unlock')) return;
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) { toast('🎫 已解鎖高級路線'); return; }
+  if (!document.getElementById('mc-unlock-style')) {
+    const st = document.createElement('style'); st.id = 'mc-unlock-style'; st.textContent = `
+@keyframes ulFade{from{opacity:0}to{opacity:1}}
+@keyframes ulShake{0%,100%{transform:rotate(0)}12%{transform:rotate(-9deg)}28%{transform:rotate(9deg)}44%{transform:rotate(-7deg)}60%{transform:rotate(7deg)}76%{transform:rotate(-4deg)}90%{transform:rotate(3deg)}}
+@keyframes ulOpen{to{transform:translateY(-15px) rotate(32deg)}}
+@keyframes ulLockOut{to{transform:scale(1.6);opacity:0}}
+@keyframes ulFlash{0%{opacity:0;transform:scale(.2)}25%{opacity:1}100%{opacity:0;transform:scale(3.2)}}
+@keyframes ulCardIn{0%{opacity:0;transform:scale(.25) rotate(-8deg)}100%{opacity:1;transform:scale(1) rotate(0)}}
+@keyframes ulRays{from{opacity:0}to{opacity:1}}
+@keyframes ulSpin{to{transform:rotate(360deg)}}
+@keyframes ulRainBg{from{background-position:0 0}to{background-position:300% 0}}
+@keyframes ulUp{0%{opacity:0;transform:translateY(14px)}100%{opacity:1;transform:translateY(0)}}
+@keyframes ulBurst{0%{opacity:0;transform:translate(0,0) rotate(0)}8%{opacity:1}100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rot))}}
+@keyframes ulBlink{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes ulGlow{0%,100%{box-shadow:0 0 22px rgba(201,167,255,.55)}50%{box-shadow:0 0 46px rgba(159,230,255,.85)}}`;
+    document.head.appendChild(st);
+  }
+  const d = PASS, sum = { cores: 0, buffs: 0, money: 0, titles: [] };
+  if (d) d.levels.forEach(l => { const r = l.prem; if (!r || !r.t) return; if (r.t === 'cores') sum.cores += r.v; else if (r.t === 'buff') sum.buffs += (r.n || 1); else if (r.t === 'money') sum.money += r.v; else if (r.t === 'title') sum.titles.push({ t: r.v, s: r.n }); });
+  const lines = [];
+  if (sum.cores) lines.push(`資本核心 <b>${cn(sum.cores)}</b>`);
+  if (sum.buffs) lines.push(`Buff <b>×${sum.buffs}</b>`);
+  if (sum.money) lines.push(`金錢 <b>$${cn(sum.money)}</b>`);
+  sum.titles.forEach(t => lines.push(`專屬稱號 ${ttl(t)}`));
+  const el = $('div', 'position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;overflow:hidden;background:radial-gradient(circle at 50% 42%,rgba(70,24,130,.985),rgba(6,6,22,.995));animation:ulFade .35s ease-out both;-webkit-tap-highlight-color:transparent');
+  el.id = 'mc-unlock';
+  el.innerHTML = `
+  <div style="position:absolute;left:50%;top:42%;width:150vmax;height:150vmax;margin:-75vmax 0 0 -75vmax;background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.11) 0 7deg,transparent 7deg 18deg);-webkit-mask-image:radial-gradient(circle,#000 0,transparent 62%);mask-image:radial-gradient(circle,#000 0,transparent 62%);opacity:0;animation:ulRays .6s ease-out .85s forwards,ulSpin 16s linear .85s infinite"></div>
+  <svg viewBox="0 0 100 120" style="position:absolute;left:50%;top:42%;width:120px;height:144px;margin:-72px 0 0 -60px;animation:ulShake .7s ease-in-out .1s both,ulLockOut .35s ease-in .85s forwards;filter:drop-shadow(0 6px 14px rgba(0,0,0,.6))">
+    <defs><linearGradient id="ulg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe27a"/><stop offset="1" stop-color="#f0a30a"/></linearGradient></defs>
+    <path d="M30 54 V38 a20 20 0 0 1 40 0 V54" fill="none" stroke="#e5e7eb" stroke-width="10" stroke-linecap="round" style="transform-origin:70px 54px;animation:ulOpen .3s ease-out .6s forwards"/>
+    <rect x="16" y="50" width="68" height="56" rx="12" fill="url(#ulg)" stroke="#b97a00" stroke-width="3"/>
+    <circle cx="50" cy="74" r="7" fill="#7a4a00"/><rect x="47" y="76" width="6" height="16" rx="3" fill="#7a4a00"/></svg>
+  <div style="position:absolute;left:50%;top:42%;width:160px;height:160px;margin:-80px 0 0 -80px;border-radius:50%;background:radial-gradient(circle,#fff 0,rgba(255,255,255,.6) 35%,transparent 70%);opacity:0;animation:ulFlash .7s ease-out .85s both"></div>
+  <div style="position:relative;opacity:0;animation:ulCardIn .75s cubic-bezier(.2,1.5,.4,1) .95s both;margin-top:-6vh">
+    <div style="padding:3px;border-radius:20px;background:linear-gradient(90deg,#ffb3ec,#c9a7ff,#9fe6ff,#b8ffd1,#fff3a8,#ffb3ec);background-size:300% 100%;animation:ulRainBg 3s linear infinite,ulGlow 2.2s ease-in-out infinite">
+      <div style="background:#14102a;border-radius:17px;padding:22px 26px;min-width:250px;max-width:84vw;text-align:center;color:#fff">
+        <div style="font-size:.78rem;letter-spacing:4px;color:#cdb8ff">第 ${d ? d.sid : ''} 季</div>
+        <div class="ttl ttl-2" style="font-size:2.1rem;line-height:1.25;margin:4px 0">高級通行證</div>
+        <div style="font-size:1.05rem;font-weight:800;color:#fff;margin-bottom:12px">已解鎖！</div>
+        <div style="font-size:.78rem;color:#9aa0c8;margin-bottom:6px;animation:ulUp .5s ease-out 1.65s both">高級路線全部獎勵</div>
+        ${lines.map((t, i) => `<div style="font-size:.95rem;margin:5px 0;animation:ulUp .5s ease-out ${1.85 + i * .2}s both">${t}</div>`).join('')}
+      </div>
+    </div>
+  </div>
+  <div id="ul-hint" style="position:absolute;bottom:7vh;left:0;right:0;text-align:center;color:#cdb8ff;font-size:.85rem;opacity:0;animation:ulBlink 1.6s ease-in-out ${2.4 + lines.length * .2}s infinite">點一下繼續</div>`;
+  const cols = ['#ffb3ec', '#c9a7ff', '#9fe6ff', '#b8ffd1', '#fff3a8', '#ffd84a', '#ff8fa3'];
+  for (let i = 0; i < 70; i++) {
+    const a = Math.random() * Math.PI * 2, r = 90 + Math.random() * 190, c = $('div', `position:absolute;left:50%;top:42%;width:${5 + Math.random() * 6}px;height:${8 + Math.random() * 8}px;background:${cols[i % cols.length]};border-radius:${Math.random() < .3 ? '50%' : '2px'};opacity:0;--dx:${Math.cos(a) * r}px;--dy:${Math.sin(a) * r + 60 + Math.random() * 140}px;--rot:${(Math.random() - .5) * 900}deg;animation:ulBurst ${1.3 + Math.random() * .9}s cubic-bezier(.15,.7,.3,1) ${.9 + Math.random() * .15}s both`);
+    el.appendChild(c);
+  }
+  document.body.appendChild(el);
+  const born = Date.now(), close = () => { if (Date.now() - born < 1400) return; el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); };
+  el.onclick = close; setTimeout(close, 9000); setTimeout(() => { el.onclick = close; }, 1400);
+  try { initAudio(); [150, 130, 150].forEach((f, i) => setTimeout(() => playTone(f, 'sawtooth', 0.06, 0.06), 150 + i * 190)); setTimeout(() => playTone(900, 'square', 0.06, 0.06), 650);
+    [523, 659, 784, 1047, 1319].forEach((f, i) => setTimeout(() => playTone(f, 'sine', 0.35, 0.07), 950 + i * 95)); } catch (e) {}
+  try { navigator.vibrate && navigator.vibrate([40, 60, 40, 60, 120]); } catch (e) {}
+}
 async function buyPass() {
   if (!PASS || PASS.cores < PASS.price) return toast('資本核心不足', '#dc3545');
   if (!confirm(`花 ${cn(PASS.price)} 資本核心解鎖本賽季的高級路線？`)) return;
-  try { await save(); setPass(await api('/api/pass', { body: { action: 'buy' } })); toast('🎫 已解鎖高級路線'); } catch (e) { toast(e.message, '#dc3545'); }
+  try { await save(); setPass(await api('/api/pass', { body: { action: 'buy' } })); playUnlockAnim(); } catch (e) { toast(e.message, '#dc3545'); }
 }
 // ================= 私服（獨立世界）=================
 async function pickWorld() {
